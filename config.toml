@@ -218,27 +218,6 @@ career_page_lookups_per_run = 50
 
 
 # ---------------------------------------------------------------------
-# 3c. Job feeds
-# ---------------------------------------------------------------------
-# Feeds that list many companies' jobs at once. Your filters decide what
-# becomes a match, as for the job boards. Each posting links to the feed.
-#   Adzuna: a job search across many sites. Free keys (app ID and key) at
-#     developer.adzuna.com; add them under Settings, Keys.
-#   Jobicy: remote jobs (read at most once an hour).
-#   We Work Remotely: remote programming jobs.
-#   Hacker News "Who is hiring?": the monthly thread, read once a day.
-[feeds]
-
-# adzuna = true
-# adzuna_countries = ["ca"]          # ca, us, gb ...
-# adzuna_searches_per_run = 10       # one per job title and country, taking turns
-# jobicy = true
-# jobicy_geo = "canada,usa"
-# weworkremotely = true
-# hackernews = true
-
-
-# ---------------------------------------------------------------------
 # 4. Company careers websites
 # ---------------------------------------------------------------------
 # Used for companies in companies.csv with board = website or other and a

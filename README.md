@@ -27,7 +27,6 @@ Most job sites show you a posting a day or more after it goes up, next to everyo
 - 🛰️ **Reads job boards directly.** Greenhouse, Lever, Ashby, Workday, Gem, Rippling, BambooHR, Breezy HR, Amazon, Oracle and more, plus companies' own careers pages.
 - 🎯 **Keeps only your jobs.** Filters by title, seniority, years of experience, location, tech stack and how recently it was posted.
 - 🧭 **Finds new companies.** A web search, plus an open list of about 15,000 companies' job boards, adds companies with jobs for you.
-- 📡 **Reads job feeds too.** Adzuna (with your own free key), Jobicy, We Work Remotely and Hacker News "Who is hiring?".
 - 🤖 **Says if it's worth applying.** Claude compares each match with your resume and answers **Apply**, **Stretch** or **Skip**.
 - 📄 **Tailors your resume.** One click rewrites your LaTeX resume for a posting, using only facts already in it.
 - 💸 **Reads the fine print.** Pay range, remote or hybrid, visa sponsorship, relocation help and years of experience.

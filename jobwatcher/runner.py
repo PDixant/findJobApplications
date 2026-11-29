@@ -12,7 +12,6 @@ from .discovery import *  # noqa: F401,F403
 from .tracker import *  # noqa: F401,F403
 from .tracked import *  # noqa: F401,F403
 from .openlists import explore
-from .feeds import read_feeds
 
 
 def fetch_board(row, state, rules, has_text, now, max_age, window_start, known_boards, detail_cap):
@@ -417,10 +416,6 @@ def _run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, o
         if not offline:  # step 1: download
             changed, stats = fetch_all(cfg, state, store, rows, rules, now, max_age, window_start, verify)
             csv_dirty = changed or csv_dirty
-            if only is None and not CANCEL.is_set() and any(cfg["feeds"].get(f) for f in (
-                    "adzuna", "jobicy", "weworkremotely", "hackernews")):
-                emit("phase", name="feeds")
-                read_feeds(cfg, state, store, now)
         csv_dirty = take_pending_company_edits(cfg, all_rows) or csv_dirty  # edits made in the app meanwhile
         if csv_dirty:
             save_company_rows(cfg, all_rows)

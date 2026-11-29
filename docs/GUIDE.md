@@ -76,18 +76,6 @@ Most jobs you see on LinkedIn were posted there by the company's own job board (
 
 Each run reads the next 1,000 boards once and adds a company only if it has an open job with one of your titles in one of your regions. The rest are looked at again after 60 days, since hiring moves. The list is downloaded once a week to `open_company_list.json`. No key is needed. **Companies** shows how far through the list you are. Change the batch size or turn it off under **Settings → Finding companies → Open company lists**. The list's data comes from the Open Jobs registry and the moonie0201 ATS Directory (both CC0) and Deriverge's companies-using-Ashby data (CC BY 4.0).
 
-### Job feeds
-
-Some sites list many companies' jobs at once. Pathfinder reads these as well, and your filters decide what becomes a match, exactly as for the job boards. Each posting links to the feed's own page, and that's where you open it.
-
-| Feed | What it adds | How often | Needs |
-|---|---|---|---|
-| **[Adzuna](https://developer.adzuna.com)** | A job search across many sites, one search per job title and country, taking turns through your titles (10 a run) | Every run | Free app ID and key: sign up, then paste both under **Settings → Keys** |
-| **[Jobicy](https://jobicy.com)** | Remote jobs open to the places you set (`canada,usa`) | At most once an hour | Nothing |
-| **[We Work Remotely](https://weworkremotely.com)** | Remote full-stack, front-end and back-end jobs | Every 3 hours | Nothing |
-| **[Hacker News: Who is hiring?](https://news.ycombinator.com/submitted?id=whoishiring)** | This month's thread, one posting per company's comment | Once a day | Nothing |
-
-Adzuna's descriptions are short snippets, so a job can miss your stack keywords there and show up under **Nominations** instead. A feed posting it hasn't listed for 14 days counts as closed. Turn each feed on or off under **Settings → Finding companies → Job feeds**.
 
 ## Your company list
 
@@ -205,8 +193,6 @@ Pathfinder has no server or account of its own: your settings, jobs, tracker, re
 | **[ntfy](https://ntfy.sh)** | When a run finds new matches, if you set a topic | Each new match's company, title, region and link | Optional |
 | **Yahoo Finance** (through `yfinance`) | **Refresh signals**, about once a week | The stock tickers in your company list | Optional extra |
 | **GitHub** | A few times a day, when you update, and once a week for the open company list | A request for the newest version or the list. Nothing about you. | Built in |
-| **Adzuna** | Each run, if you add its keys | Your job titles and country codes, with your Adzuna keys | Optional |
-| **Jobicy**, **We Work Remotely**, **Hacker News** (through Algolia's search) | A few times a day | Requests for their public job lists. Nothing about you. | On by default; turn off in Settings |
 
 Each provider keeps and handles what it receives under its own terms; read them before you add its key. Pathfinder shows a short notice the first time it would send anything to Claude.
 

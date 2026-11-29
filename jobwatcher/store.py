@@ -90,13 +90,6 @@ class PostingStore:
         r = self.db.execute("SELECT COUNT(*), SUM(open) FROM postings").fetchone()
         return r[0] or 0, r[1] or 0
 
-    def close_unseen(self, provider, before, now):
-        """Mark a feed's postings closed once it hasn't listed them since `before`. Feeds show only
-        their newest jobs, so a posting missing from one read isn't proof it was taken down."""
-        self.db.execute("UPDATE postings SET open=0, closed=? WHERE provider=? AND open=1 AND last_seen<?",
-                        (now.isoformat(), provider, before.isoformat()))
-        self.db.commit()
-
     def export_csv(self, path, tracked, hours=24, now=None):
         """The 'all postings' list for Excel: open postings first seen in the last `hours` hours
         (0 for every open posting), newest first. Each run rewrites it, so it never grows past a

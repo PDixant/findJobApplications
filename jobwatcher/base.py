@@ -254,7 +254,7 @@ class HostLimiter:
     """Spaces out requests to each site across all worker threads, and pauses a site
     entirely when it answers 429 Too Many Requests."""
     SITES = ("myworkdayjobs.com", "lever.co", "greenhouse.io", "ashbyhq.com",
-             "smartrecruiters.com", "workable.com", "gem.com", "adzuna.com", "jobicy.com", "algolia.com", "bamboohr.com", "breezy.hr", "rippling.com")
+             "smartrecruiters.com", "workable.com", "gem.com", "bamboohr.com", "breezy.hr", "rippling.com")
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -553,7 +553,7 @@ class Busy(Exception):
 
 # ----------------------------------------------------------------- keep secrets out of logs
 SECRET_NAMES = ("ANTHROPIC_API_KEY", "SERPER_API_KEY", "BRAVE_API_KEY", "SERPAPI_API_KEY", "HUNTER_API_KEY",
-                "GMAIL_APP_PASSWORD", "NTFY_TOPIC", "ADZUNA_APP_KEY")
+                "GMAIL_APP_PASSWORD", "NTFY_TOPIC")
 _SECRET_PARAM = re.compile(r"((?:api_key|apikey|token|key|password)=)[^&\s\"']+", re.I)
 
 

@@ -27,9 +27,7 @@ const LABELS: Record<string, string> = {
   model: "Claude model", times: "Run at", keep_in_tray: "Keep running after closing", score_new_matches: "Score new matches", monthly_limit: "Monthly Claude limit",
   resume_tex: "Base resume (.tex)", resume_rules: "Resume rules file", ntfy_topic: "ntfy topic", ntfy_server: "ntfy server",
   tailored_resumes_folder: "Tailored resumes folder", built_queries: "Built searches", my_queries: "Your own searches", same_titles_as_jobs: "Same titles as Which jobs",
-  boards_per_run: "Boards per run", recheck_days: "Check again after (days)", adzuna: "Adzuna",
-  adzuna_countries: "Adzuna countries", adzuna_searches_per_run: "Adzuna searches per run", jobicy: "Jobicy",
-  jobicy_geo: "Jobicy open to", weworkremotely: "We Work Remotely", hackernews: "Hacker News: Who is hiring?",
+  boards_per_run: "Boards per run", recheck_days: "Check again after (days)",
   years_experience: "Your years of experience", years_over_ok: "Stretch allowance (years)", too_many_years: "Jobs asking for more",
 };
 const SWATCHES = ["C6EFCE", "DDEBF7", "D9F2F2", "FCE4D6", "E4DFEC", "FFF2CC", "F8CBAD", "EDEDED"];
@@ -37,7 +35,7 @@ const SWATCHES = ["C6EFCE", "DDEBF7", "D9F2F2", "FCE4D6", "E4DFEC", "FFF2CC", "F
 type TabId = "jobs" | "search" | "runs" | "claude" | "keys" | "appearance" | "updates";
 const TABS: { id: TabId; label: string; sections: string[] }[] = [
   { id: "jobs", label: "Which jobs", sections: ["jobs", "places"] },
-  { id: "search", label: "Finding companies", sections: ["search", "explore", "feeds", "career_sites"] },
+  { id: "search", label: "Finding companies", sections: ["search", "explore", "career_sites"] },
   { id: "runs", label: "Runs and alerts", sections: ["schedule", "tracker", "alerts"] },
   { id: "claude", label: "Claude and email", sections: ["ai", "outreach"] },
   { id: "keys", label: "Keys", sections: [] },
@@ -753,8 +751,6 @@ const KEY_NOTES: Record<string, string> = {
   ANTHROPIC_API_KEY: "Claude: fit scores, tailored resumes and email drafts. Paid per use; your monthly limit is in Claude and email.",
   GMAIL_ADDRESS: "Only for saving email drafts straight into Gmail. Nothing is ever sent for you.",
   GMAIL_APP_PASSWORD: "A Gmail app password (not your normal one), for saving drafts into Gmail.",
-  ADZUNA_APP_ID: "Adzuna job feed: free at developer.adzuna.com (sign up, then copy the app ID and key). Turn it on in Finding companies.",
-  ADZUNA_APP_KEY: "The key that goes with your Adzuna app ID.",
   NTFY_TOPIC: "Phone alerts through the free ntfy app. Anyone who knows the topic name can read the alerts, so make it long and random.",
 };
 

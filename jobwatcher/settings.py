@@ -55,16 +55,6 @@ FIELDS = {
                                      "three minutes to a run and gets through the list in about 15 runs"),
         ("recheck_days", "number", "Days before a board with nothing for you is checked again"),
     ],
-    "feeds": [
-        ("adzuna", "bool", "Adzuna: a job search across many sites, with your own free keys (Settings, Keys)"),
-        ("adzuna_countries", "list", "Adzuna countries, as codes: ca, us, gb and so on"),
-        ("adzuna_searches_per_run", "number", "Adzuna searches per run, one per job title and country, taking "
-                                              "turns through your titles. The free plan allows about 250 a day"),
-        ("jobicy", "bool", "Jobicy: remote jobs, read at most once an hour"),
-        ("jobicy_geo", "text", "Where Jobicy's jobs must be open to, such as canada,usa"),
-        ("weworkremotely", "bool", "We Work Remotely: remote programming jobs"),
-        ("hackernews", "bool", "Hacker News \"Who is hiring?\": this month's thread, read once a day"),
-    ],
     "career_sites": [
         ("enabled", "bool", "Read companies' own careers websites"),
         ("new_pages_per_site_per_run", "number", "New job pages to read per site per run"),
@@ -105,7 +95,7 @@ FIELDS = {
     ],
 }
 SECTION_TITLES = {"jobs": "Which jobs", "places": "Where", "search": "Finding new companies",
-                  "explore": "Open company lists", "feeds": "Job feeds",
+                  "explore": "Open company lists",
                   "career_sites": "Careers websites", "tracker": "Runs and alerts", "outreach": "Recruiter emails",
                   "schedule": "Automatic runs", "ai": "AI help (Claude)", "alerts": "Phone alerts"}
 

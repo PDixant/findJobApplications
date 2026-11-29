@@ -1194,9 +1194,6 @@ code { font-family: var(--font-mono); font-size: 0.85em; }
 .finding-last th:not(:first-child) { width: 120px; }
 .finding-other { margin-top: var(--s6); padding-top: var(--s5); border-top: 1px solid var(--line); }
 .finding-other h3 { font: 500 14px/20px var(--font-sans); margin: 0 0 var(--s3); }
-.feed-list { list-style: none; margin: var(--s3) 0 0; padding: 0; display: grid; gap: var(--s2);
-  font-size: 13px; line-height: 18px; color: var(--text-secondary); }
-.feed-list strong { color: var(--text); font-weight: 500; }
 .dash-companies { margin-top: var(--s8); }
 
 /* Jobs: why a job is in your matches */

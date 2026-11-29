@@ -302,14 +302,13 @@ def test_settings_round_trip(client):
         assert "max_age_hours = 48" in text and "# Only add jobs that were posted" in text
         cfg = jw.load_config()
         assert cfg["max_posted_age_hours"] == 48 and cfg["titles_exclude"] == ["Staff"] and not cfg["search"]["enabled"]
-        saved = client.put("/api/settings", json={"changes": {"explore": {"boards_per_run": 200},
-                                                              "feeds": {"adzuna_countries": ["ca", "us"]}}})
+        saved = client.put("/api/settings", json={"changes": {"explore": {"boards_per_run": 200}}})
         assert saved.status_code == 200, saved.text
         cfg = jw.load_config()
-        assert cfg["explore"]["boards_per_run"] == 200 and cfg["feeds"]["adzuna_countries"] == ["ca", "us"]
+        assert cfg["explore"]["boards_per_run"] == 200
         assert not cfg["explore"]["enabled"]  # the test settings keep it off; saving one field kept that
         sources = client.get("/api/discovery").json()
-        assert sources["explore"]["per_run"] == 200 and {f["id"] for f in sources["feeds"]} >= {"adzuna", "hackernews"}
+        assert sources["explore"]["per_run"] == 200
         bad = client.put("/api/settings", json={"changes": {"search": {"provider": "google"}}})
         assert bad.status_code == 400 and "serper" in bad.json()["detail"]
         bad = client.put("/api/settings", json={"changes": {"places": {"region": [{"name": "X", "match": []}]}}})

@@ -54,9 +54,6 @@ DEFAULTS = {
     },
     # 3b. Companies from open lists of job boards
     "explore": {"enabled": True, "boards_per_run": 1000, "recheck_days": 60},
-    # 3c. Job feeds that list many companies at once
-    "feeds": {"adzuna": True, "adzuna_countries": ["ca"], "adzuna_searches_per_run": 10,
-              "jobicy": True, "jobicy_geo": "canada,usa", "weworkremotely": True, "hackernews": True},
     # 4. Companies' own careers websites
     "career_sites": {"enabled": True, "max_new_pages_per_site": 15},
     # 5. Tracker and timing
@@ -112,7 +109,6 @@ CONFIG_LAYOUT = {
     "places": {"skip": "locations_exclude", "region": "regions"},
     "search": {k: ("search", k) for k in DEFAULTS["search"]},
     "explore": {k: ("explore", k) for k in DEFAULTS["explore"]},
-    "feeds": {k: ("feeds", k) for k in DEFAULTS["feeds"]},
     "career_sites": {"enabled": ("career_sites", "enabled"),
                      "new_pages_per_site_per_run": ("career_sites", "max_new_pages_per_site")},
     "tracker": {"tracker_file": "excel_file", "companies_file": "companies_file",
@@ -225,7 +221,7 @@ def _from_json(doc):
     """The older flat config.json still works."""
     cfg = json.loads(json.dumps(DEFAULTS))
     for key, value in doc.items():
-        if key in ("search", "career_sites", "outreach", "explore", "feeds") and isinstance(value, dict):
+        if key in ("search", "career_sites", "outreach", "explore") and isinstance(value, dict):
             cfg[key].update(value)
         else:
             cfg[key] = value

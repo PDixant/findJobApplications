@@ -16,8 +16,6 @@ type Discovery = {
   last_skip: { at: string; reason: "no_key" | "limit" | "no_searches" } | null;
   enabled: boolean; used: number; limit: number;
   explore?: { enabled: boolean; per_run: number; checked: number; total: number; kept: number; last_run: string | null };
-  feeds?: { id: string; name: string; on: boolean; read: string | null; postings: number | null; new: number | null;
-    note: string | null; error: string | null; skipped: string | null }[];
 };
 
 const SKIP: Record<string, string> = {
@@ -106,42 +104,23 @@ export function FindingCompanies() {
   );
 }
 
-/** The open company list's progress and each job feed's last read. */
+/** How far through the open company list you are. */
 function OtherSources({ data, inside = false }: { data: Discovery; inside?: boolean }) {
   const ex = data.explore;
-  const feeds = (data.feeds ?? []).filter((f) => f.on);
-  if (!ex?.enabled && feeds.length === 0) return null;
+  if (!ex?.enabled) return null;
   const body = (
-    <>
-      {ex?.enabled && (
-        <p className="hint">
-          <strong>Open company list:</strong>{" "}
-          {ex.total ? `${n(Math.min(ex.checked, ex.total))} of ${n(ex.total)} job boards checked, ` : "Not checked yet. "}
-          {ex.total ? `${plural(ex.kept, "company", "companies")} with jobs for you added.` : `${n(ex.per_run)} boards are checked each run.`}
-          {ex.last_run && ` Last checked ${when(ex.last_run)}.`}
-        </p>
-      )}
-      {feeds.length > 0 && (
-        <ul className="feed-list">
-          {feeds.map((f) => (
-            <li key={f.id}>
-              <strong>{f.name}:</strong>{" "}
-              {f.error ? `couldn't be read last time (${f.error})`
-                : f.skipped ? `not read: ${f.skipped}`
-                : f.read ? `${plural(f.postings ?? 0, "posting")}, ${n(f.new ?? 0)} new, ${when(f.read)}`
-                : "not read yet"}
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
+    <p className="hint">
+      {ex.total ? `${n(Math.min(ex.checked, ex.total))} of ${n(ex.total)} job boards checked, ` : "Not checked yet. "}
+      {ex.total ? `${plural(ex.kept, "company", "companies")} with jobs for you added.` : `${n(ex.per_run)} boards are checked each run.`}
+      {ex.last_run && ` Last checked ${when(ex.last_run)}.`}
+    </p>
   );
-  if (inside) return <div className="finding-other"><h3>Other sources</h3>{body}</div>;
+  if (inside) return <div className="finding-other"><h3>Open company list</h3>{body}</div>;
   return (
     <section className="card finding" aria-labelledby="sources-title">
       <div className="finding-head">
-        <h2 id="sources-title">Other sources</h2>
-        <button className="text-button" onClick={() => go("settings", { tab: "search" })}>Change sources</button>
+        <h2 id="sources-title">Open company list</h2>
+        <button className="text-button" onClick={() => go("settings", { tab: "search" })}>Change</button>
       </div>
       {body}
     </section>

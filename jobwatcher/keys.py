@@ -24,8 +24,6 @@ KEYS = {
     "GMAIL_ADDRESS": "Gmail address",
     "GMAIL_APP_PASSWORD": "Gmail app password",
     "NTFY_TOPIC": "ntfy topic (phone alerts)",
-    "ADZUNA_APP_ID": "Adzuna app ID (job feed)",
-    "ADZUNA_APP_KEY": "Adzuna app key (job feed)",
 }
 SOURCES = {}  # name -> "environment", "password store" or ".env", filled by load_keys
 
