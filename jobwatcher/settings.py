@@ -32,9 +32,12 @@ FIELDS = {
         ("same_titles_as_jobs", "bool", "Search for the same job titles as your job filter (Which jobs, above). "
                                         "Long lists are split over several searches, so none gets cut off"),
         ("titles", "list", "Titles to search for when the switch above is off"),
-        ("places", "list", "The posting must mention one of these places"),
+        ("places", "list", "The posting must mention one of these places. Leave it empty to search everywhere: "
+                           "your regions (Which jobs) still decide which jobs reach your tracker"),
         ("skip_words", "list", "Leave out postings that contain any of these words"),
         ("built_queries", "bool", "Build searches from the sites, titles, places and skip words above: as few as cover them all, asking several sites at once where they fit"),
+        ("sites_per_search", "number", "Job sites one search can ask at once. They share its result pages, so fewer "
+                                       "per search finds more companies but uses more queries. 2 is a good balance; 1 = a search per site"),
         ("skipped_queries", "lines", "Built searches you removed, one per line. Each stays off while its wording matches; "
                                      "change your titles, places or sites and the new searches built from them run"),
         ("my_queries", "lines", "Your own searches, one per line, sent exactly as written (Google search syntax). "

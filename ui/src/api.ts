@@ -71,6 +71,8 @@ export type Meta = {
   };
   run_modes: Record<string, string>;
   settings_problem: string | null;
+  code_changed?: boolean;
+  can_restart?: boolean;
 };
 
 export type RunMode = "full" | "refilter" | "since" | "search" | "career_pages" | "check" | "scores";
@@ -121,6 +123,8 @@ export type Job = {
   region: string;
   level: string;
   stack: string[];
+  title_word?: string;
+  nominated?: string;
   provider: string;
   found: string | null;
   posted: string | null;

@@ -193,6 +193,11 @@ def test_first_run_finds_everything():
     assert rows["Clio"]["board"] == "lever" and rows["Clio"]["status"] == "ok"
     assert rows["EmbedCo"]["board"] == "greenhouse" and rows["EmbedCo"]["slug"] == "embedco"
     assert rows["Fresh Startup"]["region"] == "Found by search"
+    # every search's finds are remembered, for the Finding companies chart
+    run = state()["search"]["history"][-1]
+    assert run["added"] >= 2 and run["queries"] >= 1 and run["searches"]
+    assert sum(x["added"] for x in run["searches"]) == run["added"] + run["updated"]
+    assert all(x["boards"] >= x["added"] for x in run["searches"])
     results = {k: v["result"] for k, v in state()["companies"].items()}
     assert results["JS Co"] == results["Blocked Co"] == "NO JOBS READ" and results["Old Manual"] == "MANUAL"
     assert ("jsonld", "/private/jobs/1004-software-engineer") not in HITS

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, TOKEN } from "./api";
+import { api, send, TOKEN } from "./api";
 import { External, Icon, Logo } from "./components/bits";
 import { APP_NAME, AUTHOR, REPO_URL } from "./brand";
 import { Welcome } from "./components/Welcome";
@@ -24,13 +24,13 @@ import { Pipeline, usePipeline } from "./screens/Pipeline";
 // A paint chosen in Settings, Appearance replaces this and is worn on every screen.
 const PAINT: Partial<Record<Screen, string>> = { pipeline: "nori", outreach: "nori", settings: "sumi" };
 // Screens built around wide tables and boards get more room; the rest keep Kanso's 1200 px measure.
-const WIDE = new Set<Screen>(["jobs", "postings", "pipeline", "companies"]);
+const WIDE = new Set<Screen>(["jobs", "postings", "nominations", "pipeline", "companies"]);
 const TITLES: Record<Screen, string> = {
-  dashboard: "Today", jobs: "Jobs", postings: "Jobs", pipeline: "Pipeline", outreach: "Outreach",
+  dashboard: "Today", jobs: "Jobs", postings: "Jobs", nominations: "Jobs", pipeline: "Pipeline", outreach: "Outreach",
   companies: "Companies", activity: "Activity", settings: "Settings",
 };
 
-type NavItem = { screen: Screen; label: string; count?: number; also?: Screen };
+type NavItem = { screen: Screen; label: string; count?: number; also?: Screen[] };
 
 export function App() {
   const route = useRoute();
@@ -94,7 +94,7 @@ export function App() {
   const groups: { label: string; items: NavItem[] }[] = [
     { label: "Find", items: [
       { screen: "dashboard", label: "Today" },
-      { screen: "jobs", label: "Jobs", count: summary.data?.jobs.open, also: "postings" },
+      { screen: "jobs", label: "Jobs", count: summary.data?.jobs.open, also: ["postings", "nominations"] },
       { screen: "companies", label: "Companies", count: companies.data?.length },
     ] },
     { label: "Apply", items: [
@@ -134,13 +134,14 @@ export function App() {
             <div className="notice bad" role="alert">
               <Icon name="alert" size={20} />
               <div>
-                <span>Your settings file (my_settings.toml) has a problem: {meta.data.settings_problem}</span>
+                <span>Your settings have a problem, so Pathfinder isn't using them yet. {meta.data.settings_problem}</span>
                 {route.screen !== "settings" && <button className="text-button" onClick={() => go("settings")}>Open Settings</button>}
               </div>
             </div>
           )}
+          {meta.data?.code_changed && <RestartNotice canRestart={Boolean(meta.data.can_restart)} />}
           {route.screen === "dashboard" && <Dashboard />}
-          {(route.screen === "jobs" || route.screen === "postings") && <JobsScreen view={route.screen} />}
+          {(route.screen === "jobs" || route.screen === "postings" || route.screen === "nominations") && <JobsScreen view={route.screen} />}
           {route.screen === "companies" && <Companies />}
           {route.screen === "settings" && <Settings />}
           {route.screen === "outreach" && <Outreach />}
@@ -172,7 +173,7 @@ export function App() {
 function SideNav({ groups, screen }: { groups: { label: string; items: NavItem[] }[]; screen: Screen }) {
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [y, setY] = useState<number | null>(null);
-  const active = groups.flatMap((g) => g.items).find((i) => i.screen === screen || i.also === screen)?.screen;
+  const active = groups.flatMap((g) => g.items).find((i) => i.screen === screen || i.also?.includes(screen))?.screen;
   useLayoutEffect(() => {
     const el = active ? refs.current[active] : null;
     setY(el ? el.offsetTop + 10 : null);
@@ -198,5 +199,31 @@ function SideNav({ groups, screen }: { groups: { label: string; items: NavItem[]
       <FeedbackNav />
       {y != null && <span className="nav-light" style={{ transform: `translateY(${y}px)` }} aria-hidden="true" />}
     </nav>
+  );
+}
+
+
+/** Pathfinder's files changed on disk since it opened (a git pull, a copied-in update): what's running
+ *  is still the old version, which caused confusing half-updated behaviour before this. */
+function RestartNotice({ canRestart }: { canRestart: boolean }) {
+  const [busy, setBusy] = useState(false);
+  async function restart() {
+    setBusy(true);
+    try {
+      const r = await send<{ restart: boolean }>("restart", "POST");
+      if (!r.restart) setBusy(false);
+    } catch {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="notice info" role="status">
+      <Icon name="info" size={20} />
+      <div>
+        <span>Pathfinder's files were updated since it opened, so you're still on the old version.
+          {canRestart ? " Restart to use the new one; nothing you've saved is lost." : " Close Pathfinder and open it again to use the new one."}</span>
+        {canRestart && <button className="text-button" onClick={restart} disabled={busy}>{busy ? "Restarting" : "Restart now"}</button>}
+      </div>
+    </div>
   );
 }

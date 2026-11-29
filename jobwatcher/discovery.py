@@ -174,25 +174,41 @@ def search_due(cfg, state, now):
     return last is None or now - last >= gap
 
 
+HISTORY_KEPT = 90  # search runs remembered, for the Finding companies chart
+
+
+def _skipped(state, now, reason):
+    """Why the last search didn't run, so Today can say it instead of showing a silent 0."""
+    state.setdefault("search", {})["last_skip"] = {"at": now.isoformat(), "reason": reason}
+
+
 def run_search(cfg, state, rows, now, look_back=None):
-    """Search for fresh postings and add their companies. Returns True if companies.csv changed."""
+    """Search for fresh postings and add their companies. Returns True if companies.csv changed.
+    Each run is remembered (search.history): what every search found, so dead searches can be
+    removed with evidence and a drop in new companies shows at once."""
     s = cfg["search"]
     provider, key = _search_key(cfg)
     if not key:
+        _skipped(state, now, "no_key")
         return False
     left, month, used = _queries_left(cfg, state, now)
     if left <= 0:
         log.info("Web search skipped: this month's limit of %s queries is used up "
                  "(Monthly search limit in Settings).", s["monthly_query_limit"])
+        _skipped(state, now, "limit")
         return False
     look_back = look_back or s["look_back"]
     found, queries, failed = {}, 0, None
     searches = search_queries(cfg)
     if not searches:
         log.info("Web search skipped: no searches to run (pick a job site under [search], or add my_queries).")
+        _skipped(state, now, "no_searches")
         return False
+    per_search = []  # what each search turned up: its queries, and the boards it saw first
     for search in searches:
         query = search["query"]
+        mine = {"query": query, "mine": bool(search.get("mine")), "queries": 0, "boards": 0, "first": []}
+        per_search.append(mine)
         for page in range(1, int(s["pages_per_query"]) + 1):
             if queries >= left or failed:
                 break
@@ -202,10 +218,14 @@ def run_search(cfg, state, rows, now, look_back=None):
                 failed = str(exc)
                 break
             queries += 1
+            mine["queries"] += 1
             for link, title in results:
                 b = board_from_url(link)
                 if b:
-                    found.setdefault(board_key(*b), (b[0], b[1], title, link))
+                    mine["boards"] += 1
+                    if board_key(*b) not in found:
+                        found[board_key(*b)] = (b[0], b[1], title, link)
+                        mine["first"].append(board_key(*b))
             if len(results) < SEARCH_PAGE_SIZE[provider]:
                 break
     used[month] = used.get(month, 0) + queries
@@ -225,6 +245,17 @@ def run_search(cfg, state, rows, now, look_back=None):
                  "  [enabled = no, for review]" if r["enabled"] == "no" else "")
     for r in updated:
         log.info("  BOARD  %s now uses %s: %s", r["company"], r["board"], r["slug"])
+    if queries or failed:
+        new_keys = {board_key(r["board"], r["slug"]) for r in added + updated}
+        history = state["search"].setdefault("history", [])
+        history.append({
+            "at": now.isoformat(), "provider": provider, "look_back": look_back, "queries": queries,
+            "boards": len(found), "added": len(added), "updated": len(updated), "failed": failed or "",
+            "searches": [{"query": p["query"], "mine": p["mine"], "queries": p["queries"], "boards": p["boards"],
+                          "added": sum(1 for k in p["first"] if k in new_keys)} for p in per_search],
+        })
+        del history[:-HISTORY_KEPT]
+        state["search"].pop("last_skip", None)
     return bool(added or updated)
 
 

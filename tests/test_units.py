@@ -732,3 +732,91 @@ def test_edits_to_the_shared_files_move_into_yours(tmp_path):
     assert "Hand Added" in (home / "my_companies.csv").read_text(encoding="utf-8")
     assert "Hand Added" not in (home / "companies.csv").read_text(encoding="utf-8")
     assert keep_shared_file_edits(home, force=True) == []  # nothing left to move
+
+
+def test_sites_per_search_caps_how_many_sites_share_a_search():
+    """Sites in one search share its result pages, so too many per search finds fewer companies.
+    sites_per_search caps it (2 by default); every site and title is still searched, and places can
+    be left empty to search everywhere."""
+    from jobwatcher.config import built_searches, query_words
+    hosts = ["jobs.ashbyhq.com", "greenhouse.io", "jobs.lever.co", "apply.workable.com", "jobs.smartrecruiters.com"]
+    titles = ["Frontend", "Full Stack", "Software Engineer"]
+    for cap, most in ((1, 1), (2, 2), (3, 3), (0, 5)):
+        got = built_searches(hosts, titles, [], ["India"], cap)
+        assert max(q.count("site:") for q in got) == most
+        for host in hosts:  # every site, with every title
+            mine = " ".join(q for q in got if f"site:{host}" in q)
+            assert all(f'intitle:"{t}"' in mine for t in titles)
+        assert all(query_words(q) <= 32 and '"Canada"' not in q and q.endswith("-India") for q in got)
+    assert len(built_searches(hosts, titles, [], [], 2)) == 3  # 5 sites, two at a time
+
+
+def test_title_word_says_why_a_job_counted():
+    from jobwatcher.filters import Rules
+    cfg = jw.load_config()
+    rules = Rules({**cfg, "titles_include": ["Frontend", "Full Stack", "React"]})
+    assert rules.title_word("Senior Full Stack Engineer (React)") == "Full Stack"
+    assert rules.title_word("frontend developer") == "Frontend"
+    assert rules.title_word("Data Scientist") == ""
+
+
+def test_greenhouse_reads_the_list_without_descriptions(monkeypatch):
+    """A big Greenhouse board's descriptions ran past 30 MB in one request. The list comes without
+    them now; a description is fetched only for a posting that could match, through load_detail."""
+    from jobwatcher import boards
+    asked = []
+
+    def fake_get_json(url, params=None):
+        asked.append((url, params))
+        if url.endswith("/jobs"):
+            return {"jobs": [{"id": 7, "title": "Frontend Engineer", "location": {"name": "Toronto"},
+                              "absolute_url": "https://x/7", "first_published": "2026-11-28T10:00:00Z"}]}
+        return {"content": "&lt;p&gt;React and TypeScript&lt;/p&gt;"}
+    monkeypatch.setattr(boards, "get_json", fake_get_json)
+    res = boards.fetch_greenhouse("acme")
+    assert asked == [("https://boards-api.greenhouse.io/v1/boards/acme/jobs", None)]  # no content=true
+    job = res["jobs"][0]
+    assert job["text"] is None and job["locations"] == ["Toronto"]
+    assert "React and TypeScript" in job["load_detail"]()["text"]
+    assert asked[-1][0] == "https://boards-api.greenhouse.io/v1/boards/acme/jobs/7"
+
+
+def test_nominations_are_jobs_that_missed_by_one_soft_check(tmp_path):
+    """Nominations: one of your titles, from the last week, missing exactly one soft check
+    (a remote or unlisted place, none of your skills, or up to two more years than you allow)."""
+    import datetime as dt
+    from jobwatcher.filters import Rules, find_nominations
+    from jobwatcher.store import PostingStore
+    cfg = jw.load_config()
+    rules = Rules({**cfg, "titles_include": ["Frontend", "Full Stack"], "titles_exclude": ["Staff"],
+                   "stack_keywords": ["React", "TypeScript"], "require_stack_match": True,
+                   "locations_exclude": ["India"], "years_experience": 5, "years_over_ok": 1,
+                   "too_many_years": "skip",
+                   "regions": [{"name": "Canada - BC", "match": ["Vancouver", "BC"]}]})
+    now = dt.datetime(2026, 11, 29, 12, tzinfo=dt.timezone.utc)
+    store = PostingStore(tmp_path / "postings.db")
+    good = "We use React and TypeScript."
+    p = lambda key, title, locs, text, days=1: {"key": key, "title": title, "locations": locs, "url": f"https://x/{key}",
+                                                "posted": now - dt.timedelta(days=days), "text": text}
+    store.save_board("greenhouse:acme", "Acme", "greenhouse", [
+        p("match", "Frontend Engineer", ["Vancouver, BC"], good),                       # a match, not a nomination
+        p("remote", "Frontend Engineer", ["Remote - US"], good),                        # places
+        p("noplace", "Full Stack Developer", [], good),                                 # places
+        p("skills", "Frontend Engineer", ["Vancouver"], "We use Angular and Java."),    # skills
+        p("years", "Full Stack Engineer", ["Vancouver"], good + " 8+ years of experience required."),  # years
+        p("toomany", "Full Stack Engineer", ["Vancouver"], good + " 10+ years of experience required."),
+        p("two", "Frontend Engineer", ["Remote"], "We use Angular."),                   # missed two checks
+        p("india", "Frontend Engineer", ["Bengaluru, India"], good),                    # a place you skip
+        p("toronto", "Frontend Engineer", ["Toronto, ON"], good),                       # a definite other place
+        p("staff", "Staff Frontend Engineer", ["Remote"], good),                        # skipped title
+        p("old", "Frontend Engineer", ["Remote"], good, days=9),                        # older than a week
+        p("other", "Data Scientist", ["Remote"], good),                                 # not your title
+    ], now, complete=True, first_time=False)
+    got = {n["key"]: n for n in find_nominations(store, set(), rules, now, skip={"skipme"})}
+    assert set(got) == {"remote", "noplace", "skills", "years"}
+    assert got["remote"]["kind"] == "places" and "Remote - US" in got["remote"]["why"]
+    assert got["noplace"]["why"] == "No place given"
+    assert got["skills"]["kind"] == "skills"
+    assert got["years"]["kind"] == "years" and "8+ years" in got["years"]["why"] and "you set 5" in got["years"]["why"]
+    assert not find_nominations(store, {"remote", "noplace", "skills", "years"}, rules, now)  # already tracked
+    store.close()

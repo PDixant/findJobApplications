@@ -1170,3 +1170,45 @@ code { font-family: var(--font-mono); font-size: 0.85em; }
   .modal.feedback { padding: var(--s5); }
   .feedback-foot > * { flex: 1 1 100%; text-align: center; justify-content: center; }
 }
+
+/* Keys: what each one unlocks and costs */
+.key-note { display: block; max-width: 60ch; font: 400 13px/18px var(--font-sans); color: var(--text-tertiary); }
+
+/* Settings: which folder this Pathfinder uses */
+.your-folder { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2) var(--s4); margin-top: var(--s3); font: 400 14px/20px var(--font-sans); color: var(--text-secondary); }
+.your-folder code { font: 400 13px/20px var(--font-mono); color: var(--text); overflow-wrap: anywhere; }
+.your-folder .text-button { display: inline-flex; align-items: center; gap: var(--s2); }
+
+/* Companies: finding new companies (new companies a day, and what each search found) */
+.finding { margin-bottom: var(--s8); }
+.finding-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s5); margin-bottom: var(--s5); }
+.finding-skip { margin-bottom: var(--s5); }
+.finding-chart .week-bars.days { gap: 2px; height: 72px; }
+.week-tick { width: 100%; max-width: 20px; height: 2px; background: var(--line-strong); }
+.finding-last { margin-top: var(--s6); }
+.finding-last summary { cursor: pointer; font: 500 14px/20px var(--font-sans); }
+.finding-last table { margin: var(--s4) 0 var(--s3); }
+.finding-last td:first-child { white-space: normal; font-size: 13px; line-height: 18px; color: var(--text-secondary); }
+.finding-sites { font-weight: 500; color: var(--text); margin-right: var(--s2); }
+.finding-last tr.is-empty td { color: var(--text-tertiary); }
+.finding-last th:not(:first-child) { width: 120px; }
+.dash-companies { margin-top: var(--s8); }
+
+/* Jobs: why a job is in your matches */
+.why-matched { display: grid; gap: var(--s2); margin: 0 0 var(--s6); font: 400 14px/22px var(--font-sans); color: var(--text-secondary); }
+.why-matched strong { font-weight: 500; color: var(--text); }
+.score-unscored { margin-bottom: var(--s5); }
+/* Pipeline: a card whose follow-up is due */
+.pcard-due { justify-self: start; padding: 2px 8px; border-radius: var(--r-xs); background: color-mix(in srgb, var(--caution) 18%, transparent); color: var(--caution-text); font: 500 12px/18px var(--font-sans); }
+@media (max-width: 760px) {
+  .finding-last table { min-width: 520px; }
+  .finding-head { flex-direction: column; }
+}
+/* Jobs: nominations (jobs that missed being a match by one check) */
+.nominations-lede { max-width: 70ch; margin-bottom: var(--s6); }
+table.nominations td { vertical-align: top; padding-top: var(--s4); padding-bottom: var(--s4); }
+table.nominations .col-found { width: 110px; color: var(--text-tertiary); }
+table.nominations .col-act { width: 280px; }
+table.nominations .sub { display: block; margin-top: var(--s1); font-size: 13px; color: var(--text-tertiary); }
+table.nominations .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); justify-content: flex-end; }
+@media (max-width: 760px) { table.nominations { min-width: 640px; } }

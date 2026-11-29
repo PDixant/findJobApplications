@@ -9,6 +9,7 @@ import { useLive } from "../live";
 import { AddCompanies, CompanyForm } from "./CompanyEditing";
 import { useRunActions } from "../components/RunControls";
 import { go, useRoute } from "../router";
+import { FindingCompanies } from "./FindingCompanies";
 
 function Result({ result }: { result: string }) {
   const info = resultInfo(result);
@@ -99,6 +100,7 @@ export function Companies() {
       </header>
       <hr className="character" style={{ marginBottom: 32 }} />
       {adding && <AddCompanies disabled={locked} onClose={() => setAdding(false)} />}
+      <FindingCompanies />
       <div className="toolbar" role="search">
         <SearchInput value={text} onChange={setText} label="Search companies" placeholder="Name, region, notes or board" />
         <div className="segmented" role="group" aria-label="Last run result">

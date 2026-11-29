@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { api, send, type AiStatus, type Fit, type Job, type JobDetailsData, type JobEdit, type Meta, type PostingPage,
@@ -11,23 +11,26 @@ import { Table, TableSkeleton } from "../components/Table";
 import { ago, day, foundAt, fromRun, n, plural, when, withinDay } from "../format";
 import { loadPrefs, savePrefs, useEditJob, useJobs, useMeta, useSummary } from "../queries";
 import { go, useRoute } from "../router";
+import { Nominations, useNominations } from "./Nominations";
 import { useRunActions } from "../components/RunControls";
 
 /** Jobs: your matches, or every saved posting. The tabs share one header so the line can slide. */
-export function JobsScreen({ view }: { view: "jobs" | "postings" }) {
+export function JobsScreen({ view }: { view: "jobs" | "postings" | "nominations" }) {
   const jobs = useJobs();
   const summary = useSummary();
+  const nominations = useNominations();
   return (
     <>
       <header className="page-head with-tabs">
         <h1>Jobs</h1>
         <Tabs label="Jobs views" active={view} onPick={(v) => go(v)} items={[
           { id: "jobs", label: "Your matches", count: jobs.data ? n(jobs.data.filter((j) => j.open).length) : "" },
+          { id: "nominations", label: "Nominations", count: nominations.data ? n(nominations.data.length) : "" },
           { id: "postings", label: "All saved postings", count: summary.data ? n(summary.data.postings.open) : "" },
         ]} />
       </header>
       <hr className="character" style={{ marginBottom: 32 }} />
-      {view === "jobs" ? <Matches /> : <Postings />}
+      {view === "jobs" ? <Matches /> : view === "nominations" ? <Nominations /> : <Postings />}
     </>
   );
 }
@@ -100,6 +103,7 @@ function Matches() {
 
   return (
     <>
+      <ScoreUnscored />
       <div className="toolbar" role="search">
         <SearchInput value={filters.text} onChange={(text) => set({ text })} label="Search your matches"
           placeholder="Title, company, place or stack" />
@@ -304,6 +308,31 @@ function JobFoot({ job, meta, onEdit }: { job: Job; meta?: Meta; onEdit: (c: Job
   );
 }
 
+/** Why this job is in your matches, in your own filter's words, so you can tune them. */
+function WhyMatched({ job }: { job: Job }) {
+  const parts = [
+    job.title_word && <>the title has <strong>{job.title_word}</strong></>,
+    job.region && <>it's in <strong>{job.region}</strong></>,
+    job.stack.length > 0 && <>it mentions <strong>{job.stack.slice(0, 4).join(", ")}</strong>{job.stack.length > 4 ? ` and ${job.stack.length - 4} more` : ""}</>,
+  ].filter(Boolean);
+  if (job.nominated) {
+    return (
+      <p className="why-matched">
+        <span className="eyebrow">Why it's here</span>
+        <span>You added it from Nominations. It was held back because: {job.nominated}.</span>
+      </p>
+    );
+  }
+  if (!parts.length) return null;
+  return (
+    <p className="why-matched">
+      <span className="eyebrow">Why it's here</span>
+      <span>{parts.map((p, i) => <Fragment key={i}>{i ? (i === parts.length - 1 ? " and " : ", ") : ""}{p}</Fragment>)}.{" "}
+        <button className="text-button" onClick={() => go("settings", { tab: "jobs" })}>Change what matches</button></span>
+    </p>
+  );
+}
+
 function JobDetails({ job, onEdit }: { job: Job; onEdit: (c: JobEdit) => void }) {
   const [notes, setNotes] = useState(job.notes);
   useEffect(() => setNotes(job.notes), [job.key, job.notes]);
@@ -316,6 +345,7 @@ function JobDetails({ job, onEdit }: { job: Job; onEdit: (c: JobEdit) => void })
   return (
     <div className="details">
       <FitPanel job={job} />
+      <WhyMatched job={job} />
       <section className="sheet-section" aria-label="About the job">
         <dl className="facts">
           {job.pay && <div><dt>Pay</dt><dd>{payText(job.pay)} <span className="quiet">({job.pay.text})</span></dd></div>}
@@ -370,6 +400,46 @@ function useDetails(job: Job) {
     queryKey: ["job-details", job.key, job.fit?.score, job.tailored, job.connections],
     queryFn: () => api<JobDetailsData>(`jobs/details?key=${encodeURIComponent(job.key)}`),
   });
+}
+
+const SCORE_AT_ONCE = 20;
+
+/** Matches with no fit score: one button to score the newest ones, with what it costs shown. */
+function ScoreUnscored() {
+  const ai = useAi();
+  const client = useQueryClient();
+  const consent = useClaudeConsent();
+  const [busy, setBusy] = useState(false);
+  const a = ai.data;
+  if (!a || !a.key_set || !a.unscored || a.scoring) {
+    return a?.scoring ? <p className="notice info score-unscored"><Icon name="info" size={20} /><span>Scoring your matches. Fit scores appear as each one finishes.</span></p> : null;
+  }
+  const left = a.limit ? Math.max(0, a.limit - a.used) : Infinity;
+  const count = Math.min(SCORE_AT_ONCE, a.unscored, left);
+  async function score() {
+    if (!(await consent.ensure())) return;
+    setBusy(true);
+    try {
+      const r = await send<{ queued: number }>(`jobs/fit/unscored?limit=${count}`, "POST");
+      toast(`Scoring ${plural(r.queued, "match", "matches")}. Scores appear as each one finishes.`, "good");
+      client.invalidateQueries({ queryKey: ["ai"] });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Claude couldn't start. Try again in a minute.", "bad");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="notice info score-unscored">
+      <Icon name="info" size={20} />
+      <div>
+        <span>{plural(a.unscored, "match has", "matches have")} no fit score yet.{" "}
+          {count > 0 ? `Scoring the newest ${n(count)} uses ${n(count)} of your ${a.limit ? n(left) : "unlimited"} Claude requests left this month.`
+            : "This month's Claude limit is used up; raise it in Settings, Claude and email."}</span>
+        {count > 0 && <button className="text-button" onClick={score} disabled={busy}>{busy ? "Starting" : `Score ${n(count)}`}</button>}
+      </div>
+    </div>
+  );
 }
 
 function useAi() {

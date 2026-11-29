@@ -9,8 +9,17 @@ from .base import *  # noqa: F401,F403
 # A job may carry text=None plus load_detail(), which fetches the description only
 # when the title and location already match, to keep request counts low.
 
+def _gh_detail(slug, job_id):
+    d = get_json(f"https://boards-api.greenhouse.io/v1/boards/{quote(slug)}/jobs/{job_id}")
+    if not isinstance(d, dict):
+        return {}  # failed: leave the description empty so it is tried again next run
+    return {"text": html_to_text(d.get("content", ""))}
+
+
 def fetch_greenhouse(slug, host=None, auto=False):
-    data = get_json(f"https://boards-api.greenhouse.io/v1/boards/{quote(slug)}/jobs", {"content": "true"})
+    """The job list without descriptions (one small request: a big board's full descriptions run
+    past 30 MB). A description is then fetched only for postings that could match, once."""
+    data = get_json(f"https://boards-api.greenhouse.io/v1/boards/{quote(slug)}/jobs")
     if not isinstance(data, dict) or "jobs" not in data:
         return None
     jobs = []
@@ -28,7 +37,8 @@ def fetch_greenhouse(slug, host=None, auto=False):
             "url": j.get("absolute_url", ""),
             # updated_at changes on every edit, so it is not used as a posting date
             "posted": parse_date(j.get("first_published")),
-            "text": html_to_text(j.get("content", "")),
+            "text": html_to_text(j["content"]) if j.get("content") else None,
+            "load_detail": partial(_gh_detail, slug, j.get("id")),
         })
     return result(slug, jobs)
 

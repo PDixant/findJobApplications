@@ -244,6 +244,22 @@ def update_job(cfg, key, fields):
         db.close()
 
 
+def add_job(cfg, key, job):
+    """Put one job in your tracker from the app (a nomination you chose). Counts as an app edit, so a
+    run that is going keeps it. Returns False if it's already there."""
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    db = connect(cfg)
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM jobs WHERE key=?", (key,)).fetchone():
+                return False
+            db.execute("INSERT INTO jobs (key, data, edited) VALUES (?, ?, ?)", (key, json.dumps(job, default=str), now))
+        return True
+    finally:
+        db.close()
+
+
 # ----------------------------------------------------------------- queued company edits
 def queue_company_edit(cfg, company, fields):
     db = connect(cfg)

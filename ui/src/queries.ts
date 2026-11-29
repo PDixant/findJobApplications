@@ -2,7 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, send, type Company, type Job, type JobEdit, type Meta, type Summary } from "./api";
 import { toast } from "./live";
 
-export const useMeta = () => useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("meta"), staleTime: 60_000 });
+// checked every 15 s, so a fixed settings file or new files on disk show without a reload
+export const useMeta = () =>
+  useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("meta"), staleTime: 10_000, refetchInterval: 15_000 });
 
 export const useSummary = () =>
   useQuery({

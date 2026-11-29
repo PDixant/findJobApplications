@@ -679,3 +679,83 @@ def test_feedback_details_leave_out_keys_and_your_name(client, monkeypatch):
     assert got["details"].startswith("Pathfinder ") and "System:" in got["details"]
     assert "serper-secret-123456" not in got["log"] and "abcdef123" not in got["log"]
     assert home not in got["log"] and "~/Pathfinder" in got["log"]
+
+
+def test_a_half_merged_settings_file_stops_with_how_to_fix_it(client):
+    """git can leave <<<<<<< markers in a settings file. Pathfinder used to quietly fall back to the
+    defaults, and people lost their settings without knowing why; now it says what's wrong and waits."""
+    import time
+    from jobwatcher.base import CONFIG_PATH
+    before = CONFIG_PATH.read_text(encoding="utf-8")
+    try:
+        CONFIG_PATH.write_text("<<<<<<< HEAD\n[jobs]\nmax_age_hours = 12\n=======\n[jobs]\nmax_age_hours = 24\n>>>>>>> origin\n",
+                               encoding="utf-8")
+        time.sleep(0.05)
+        problem = client.get("/api/meta").json()["settings_problem"]
+        assert "unfinished git merge" in problem and CONFIG_PATH.name in problem
+        assert client.get("/api/summary").status_code == 422  # nothing runs on guessed settings
+    finally:
+        CONFIG_PATH.write_text(before, encoding="utf-8")
+        time.sleep(0.05)
+    assert client.get("/api/meta").json()["settings_problem"] is None
+
+
+def test_new_files_on_disk_ask_for_a_restart(client, monkeypatch):
+    """After a git pull or a copied-in update the running app is the old version: say so."""
+    from jobwatcher import server
+    meta = client.get("/api/meta").json()
+    assert meta["code_changed"] is False and meta["can_restart"] is False
+    monkeypatch.setattr(server, "code_stamp", lambda: (0, 0.0))
+    assert client.get("/api/meta").json()["code_changed"] is True
+    assert client.post("/api/restart").json() == {"restart": False}  # only the desktop window can reopen itself
+
+
+def test_new_companies_a_day_fill_in_from_the_log():
+    """The Finding companies chart: one row a day for 30 days, from the search history, and from the
+    log for runs made before history was kept."""
+    import datetime as dt
+    from jobwatcher.server import search_days
+    log = ("2026-11-24 17:06  Web search (serper, past day): 6 queries, 23 used in 2026-11 of 1000 allowed. "
+           "6 job boards in the results, 4 new companies added, 0 listed companies given a board.\n"
+           "2026-11-25 11:16  Web search (serper, past day): 16 queries, 61 used in 2026-11 of 1000 allowed. "
+           "28 job boards in the results, 13 new companies added, 1 listed company given a board.\n")
+    history = [{"at": "2026-11-25T15:00:00+00:00", "queries": 3, "boards": 5, "added": 2}]
+    days = search_days(history, days=30, today=dt.date(2026, 11, 29), log_text=log)
+    assert len(days) == 30 and days[-1]["day"] == "2026-11-29"
+    by = {d["day"]: d for d in days}
+    assert by["2026-11-24"] == {"day": "2026-11-24", "added": 4, "boards": 6, "queries": 6, "runs": 1}
+    assert by["2026-11-25"]["added"] == 2  # history wins over the log for the same day
+    assert by["2026-11-26"]["runs"] == 0
+
+
+def test_discovery_endpoint(client):
+    got = client.get("/api/discovery").json()
+    assert len(got["days"]) == 30 and "limit" in got and "last_skip" in got
+
+
+def test_nominations_add_and_not_for_me(client):
+    import datetime as dt
+    from jobwatcher.store import PostingStore
+    from jobwatcher.tracked import db_path
+    cfg = jw.load_config()
+    now = dt.datetime.now(dt.timezone.utc)
+    store = PostingStore(db_path(cfg))
+    text = "You'll build with React, TypeScript and Node.js."
+    store.save_board("greenhouse:nominee", "Nominee Co", "greenhouse", [
+        {"key": "greenhouse:nominee:1", "title": "Frontend Engineer", "locations": ["Remote - US"],
+         "url": "https://x/1", "posted": now - dt.timedelta(hours=5), "text": text},
+        {"key": "greenhouse:nominee:2", "title": "Full Stack Developer", "locations": [],
+         "url": "https://x/2", "posted": now - dt.timedelta(hours=6), "text": text},
+    ], now, complete=False, first_time=False)
+    store.close()
+    got = {n["key"]: n for n in client.get("/api/nominations").json()}
+    assert {"greenhouse:nominee:1", "greenhouse:nominee:2"} <= set(got)
+    assert got["greenhouse:nominee:1"]["kind"] == "places"
+    job = client.post("/api/nominations/add", params={"key": "greenhouse:nominee:1"}).json()
+    assert job["status"] == "New" and job["nominated"].startswith("Listed as")
+    listed = {j["key"]: j for j in client.get("/api/jobs").json()}
+    assert listed["greenhouse:nominee:1"]["nominated"]
+    assert client.post("/api/nominations/add", params={"key": "greenhouse:nominee:1"}).status_code == 404
+    client.post("/api/nominations/skip", params={"key": "greenhouse:nominee:2"})
+    left = {n["key"] for n in client.get("/api/nominations").json()}
+    assert not left & {"greenhouse:nominee:1", "greenhouse:nominee:2"}

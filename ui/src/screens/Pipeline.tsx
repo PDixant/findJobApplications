@@ -60,6 +60,7 @@ export function Pipeline() {
   };
 
   const p = stats.data;
+  const due = new Map((p?.follow_ups ?? []).map((f) => [f.key, f]));
   return (
     <>
       <header className="page-head">
@@ -98,6 +99,11 @@ export function Pipeline() {
                       {j.fit && <FitBadge fit={j.fit} />}
                       <span>{cardAge(j)}</span>
                     </div>
+                    {due.has(j.key) && (
+                      <span className="pcard-due" title="No reply yet: a short, polite follow-up often gets one">
+                        Follow up: {due.get(j.key)!.days} days, no reply
+                      </span>
+                    )}
                     <select className="inline-select" value={j.status || "New"} aria-label={`Move ${j.title}`}
                       onChange={(e) => move(j.key, e.target.value)}>
                       {statuses.map((s) => <option key={s} value={s}>{s === (j.status || "New") ? `In ${s}` : `Move to ${s}`}</option>)}

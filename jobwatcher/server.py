@@ -28,7 +28,8 @@ from .tracked import *  # noqa: F401,F403
 from .discovery import add_company, import_companies
 from .runner import run_once, refresh_scores
 from .scheduler import Scheduler
-from .filters import Rules
+from .filters import Rules, find_nominations, level_for
+from .store import PostingStore
 from . import ai, alerts, feedback, outreach_app, referrals, signals, system, updates
 from . import __version__
 from . import keys as keystore
@@ -77,7 +78,7 @@ class Files:
                 return load_config(), None
             except ConfigError as exc:
                 return None, str(exc)
-        return self._cached("config", [CONFIG_PATH], load)
+        return self._cached("config", [CONFIG_PATH, BASE / "config.toml"], load)
 
     def state(self):
         return self._cached("state", [STATE_PATH], lambda: load_json(STATE_PATH, {}))
@@ -445,6 +446,53 @@ def _inside(folder, name):
 
 
 # ----------------------------------------------------------------- the app
+_SEARCH_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}) \d{2}:\d{2}\s+Web search \([^)]*\): (\d+) quer\w+, .*?"
+                          r"(\d+) job boards? in the results, (\d+) new compan")
+
+
+def search_days(history, days=30, today=None, log_text=""):
+    """New companies, job boards and queries per day for the last `days` days. Runs from before
+    search history was kept are read from the log, so the chart starts full."""
+    today = today or dt.date.today()
+    first = today - dt.timedelta(days=days - 1)
+    rows = {(first + dt.timedelta(days=i)).isoformat(): {"added": 0, "boards": 0, "queries": 0, "runs": 0}
+            for i in range(days)}
+    seen = set()
+    for h in history:
+        d = (parse_date(h.get("at")) or dt.datetime.min).astimezone().date().isoformat() if h.get("at") else ""
+        if d in rows:
+            r = rows[d]
+            r["added"] += h.get("added", 0)
+            r["boards"] += h.get("boards", 0)
+            r["queries"] += h.get("queries", 0)
+            r["runs"] += 1
+            seen.add(d)
+    for line in log_text.splitlines():
+        m = _SEARCH_LINE.match(line)
+        if m and m.group(1) in rows and m.group(1) not in seen:
+            r = rows[m.group(1)]
+            r["queries"] += int(m.group(2))
+            r["boards"] += int(m.group(3))
+            r["added"] += int(m.group(4))
+            r["runs"] += 1
+    return [{"day": d, **v} for d, v in rows.items()]
+
+
+def code_stamp():
+    """How many of Pathfinder's own files there are and when the newest changed: its Python code and
+    the built interface. A change means the running app is out of date until it restarts."""
+    count, newest = 0, 0.0
+    for folder, pattern in ((Path(__file__).resolve().parent, "*.py"), (UI_DIR, "*")):
+        for f in folder.rglob(pattern):
+            if f.is_file() and "__pycache__" not in f.parts:
+                count += 1
+                try:
+                    newest = max(newest, f.stat().st_mtime)
+                except OSError:
+                    pass
+    return count, newest
+
+
 def create_app(token, dev=False, schedule=False):
     hub, files, companies_file = EventHub(), Files(), CompaniesFile()
     runs, job_signals = Runs(hub), Signals()
@@ -528,6 +576,8 @@ def create_app(token, dev=False, schedule=False):
             threading.Thread(target=bring, daemon=True).start()
         return {"focused": bool(bring)}
 
+    started_on = code_stamp()
+
     @app.get("/api/meta")
     def meta():
         cfg, problem = files.config()
@@ -535,7 +585,99 @@ def create_app(token, dev=False, schedule=False):
         return {"folder": str(BASE), "statuses": STATUSES, "outreach": OUTREACH, "regions": regions,
                 "colors": {"status": STATUS_COLORS, "outreach": OUTREACH_COLORS, "level": LEVEL_COLORS,
                            "tier": TIER_COLORS},
-                "run_modes": RUN_MODES, "settings_problem": problem}
+                "run_modes": RUN_MODES, "settings_problem": problem,
+                # Pathfinder's own files changed since it opened (a git pull, a copied-in update): the
+                # running app is still the old version until it restarts
+                "code_changed": code_stamp() != started_on,
+                "can_restart": bool(getattr(app.state, "close_for_restart", None))}
+
+    @app.get("/api/discovery")
+    def discovery():
+        """Finding companies: new companies a day, what each search found last time, and why
+        the last search didn't run (no key, limit used up), if it didn't."""
+        cfg = config_or_fail()
+        st = files.state().get("search", {})
+        history = st.get("history", [])
+        try:
+            log_text = LOG_PATH.read_text(encoding="utf-8", errors="replace")[-400_000:]
+        except OSError:
+            log_text = ""
+        month = dt.datetime.now().astimezone().strftime("%Y-%m")
+        return {"days": search_days(history, log_text=log_text), "last": history[-1] if history else None,
+                "last_skip": st.get("last_skip"), "enabled": bool(cfg["search"]["enabled"]),
+                "used": (st.get("queries_by_month") or {}).get(month, 0),
+                "limit": cfg["search"]["monthly_query_limit"]}
+
+    nominations_cache = {}
+
+    def nominations_for(cfg):
+        """Nominations, worked out again only when the saved postings, your tracker, your settings
+        or your Not-for-me list change."""
+        path = db_path(cfg)
+        if not path.exists():
+            return []
+        skip = set(json.loads(meta_value(cfg, "nominations_skipped", "[]") or "[]"))
+        tracked = files.jobs(cfg)
+        stamp = (path.stat().st_mtime, json.dumps(cfg, sort_keys=True, default=str), len(skip), len(tracked))
+        if nominations_cache.get("stamp") != stamp:
+            store = PostingStore(path)
+            try:
+                found = find_nominations(store, set(tracked), Rules(cfg), dt.datetime.now(dt.timezone.utc), skip)
+            finally:
+                store.close()
+            nominations_cache.update(stamp=stamp, list=found)
+        return nominations_cache["list"]
+
+    @app.get("/api/nominations")
+    def nominations():
+        """Jobs with one of your titles that just missed being a match, and why."""
+        return nominations_for(config_or_fail())
+
+    @app.post("/api/nominations/add")
+    def add_nomination(key: str):
+        """You want this one after all: it joins your matches, marked with why it was held back."""
+        cfg = config_or_fail()
+        n = next((x for x in nominations_for(cfg) if x["key"] == key), None)
+        if n is None:
+            raise HTTPException(404, "That job is no longer a nomination. It may have closed or be in your matches already.")
+        now = dt.datetime.now(dt.timezone.utc).isoformat()
+        job = {"key": key, "company": n["company"], "provider": n["provider"], "title": n["title"],
+               "locations": n["locations"], "region": n["region"] or "Nominated", "stack": n["stack"],
+               "url": n["url"], "posted": n["posted"], "found": now, "status": "New", "notes": "",
+               "open": True, "level": level_for(n["title"]), "nominated": n["why"]}
+        if not add_job(cfg, key, job):
+            raise HTTPException(409, "That job is already in your matches.")
+        nominations_cache.clear()
+        hub.publish("job_changed", {"key": key})
+        return job
+
+    @app.post("/api/nominations/skip")
+    def skip_nomination(key: str):
+        """Not for you: it won't be nominated again."""
+        cfg = config_or_fail()
+        skip = json.loads(meta_value(cfg, "nominations_skipped", "[]") or "[]")
+        if key not in skip:
+            skip.append(key)
+            set_meta_value(cfg, "nominations_skipped", json.dumps(skip[-3000:]))
+        nominations_cache.clear()
+        return {"skipped": key}
+
+    @app.post("/api/restart")
+    def restart():
+        """Close and reopen Pathfinder on the files now on disk (the desktop app only)."""
+        close = getattr(app.state, "close_for_restart", None)
+        if not close:
+            return {"restart": False}
+        app.state.restart_after_close = True
+        close()
+        return {"restart": True}
+
+    @app.post("/api/folder/open")
+    def open_home_folder():
+        """Open the folder holding your settings, companies, tracker and database."""
+        from .desktop import open_folder
+        open_folder(BASE)
+        return {"folder": str(BASE)}
 
     @app.get("/api/summary")
     def summary():
@@ -596,6 +738,8 @@ def create_app(token, dev=False, schedule=False):
             fit = j.get("fit") or {}
             out.append({**{k: sig.get(k) for k in ("pay", "work_auth", "workplace", "relocation", "years")},
                 "years_over": years_rules.too_many_years(sig.get("years")),
+                "title_word": years_rules.title_word(j.get("title", "")),
+                "nominated": j.get("nominated") or "",
                 **(history.get(j["key"]) or {}), "connections": known.get(j.get("company", ""), 0),
                 "fit": {k: fit.get(k) for k in ("verdict", "score", "summary")} if fit else None,
                 "tailored": bool(j.get("tailored")),
@@ -645,13 +789,17 @@ def create_app(token, dev=False, schedule=False):
         return result
 
     @app.post("/api/jobs/fit/unscored")
-    def fit_unscored():
+    def fit_unscored(limit: int = 0):
+        """Score open matches that have no fit yet, newest first; limit caps how many (0 = all that
+        this month's Claude limit allows)."""
         cfg = config_or_fail()
         if not os.environ.get("ANTHROPIC_API_KEY"):
             raise HTTPException(400, "Add your Anthropic API key in Settings, under Keys.")
         if not ai.consented(cfg):
             raise HTTPException(400, ai.CONSENT_NEEDED)
-        keys = [k for k, j in files.jobs(cfg).items() if j.get("open") and not j.get("fit")]
+        unscored = [j for j in files.jobs(cfg).values() if j.get("open") and not j.get("fit")]
+        unscored.sort(key=lambda j: j.get("found") or "", reverse=True)
+        keys = [j["key"] for j in unscored][: limit or None]
         left = max(0, int(cfg["ai"]["monthly_limit"]) - ai.used_this_month(cfg)) if int(cfg["ai"]["monthly_limit"]) else len(keys)
         keys = keys[:left]
         if keys:

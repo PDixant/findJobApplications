@@ -58,6 +58,8 @@ export function Dashboard() {
   }, [jobs.data, lastRun]);
   const openCount = useCountTo(s?.jobs.open);
   const dayTotal = latestRun.filter((j) => withinDay(j.found)).length + earlier.length;
+  const discovery = useQuery({ queryKey: ["discovery"], queryFn: () => api<{ last_skip: { at: string; reason: string } | null }>("discovery"), staleTime: 60_000 });
+  const quiet = lastRun && !latestRun.length ? quietReason(lastRun, companies.data ?? [], discovery.data?.last_skip ?? null) : "";
   const next = sch?.enabled && !sch.paused && sch.next ? `Next automatic run ${when(sch.next)}`
     : sch?.paused ? "Automatic runs are paused" : sch && !sch.enabled ? "Automatic runs are off" : "";
 
@@ -72,7 +74,7 @@ export function Dashboard() {
               : !lastRun ? "No runs yet. Press Run now to check every company."
               : <>
                   {latestRun.length ? <><span className="up">▲ +{n(latestRun.length)}</span> from your last run, {when(lastRun)}.</>
-                    : <>Nothing new from your last run, {when(lastRun)}.</>}
+                    : <>Nothing new from your last run, {when(lastRun)}.{quiet && <> <span className="quiet">{quiet}</span></>}</>}
                   {" "}<span className="quiet">{plural(dayTotal, "new match", "new matches")} in the last day.</span>
                 </>}
           </p>
@@ -81,13 +83,6 @@ export function Dashboard() {
       </section>
       <hr className="character" />
       <ErrorNote error={summary.error} />
-
-      {companies.data && (
-        <CompanyStatus companies={companies.data}
-          onPickResult={(r) => go("companies", { result: r })}
-          onPickCompany={(c) => go("companies", { c })} />
-      )}
-      {!companies.data && <Skeleton height={180} style={{ borderRadius: 12 }} />}
 
       <div className="dash-grid">
         <section className="card" aria-labelledby="matches-title">
@@ -131,8 +126,33 @@ export function Dashboard() {
           </section>
         </div>
       </div>
+
+      {companies.data && (
+        <div className="dash-companies">
+          <CompanyStatus companies={companies.data}
+            onPickResult={(r) => go("companies", { result: r })}
+            onPickCompany={(c) => go("companies", { c })} />
+        </div>
+      )}
+      {!companies.data && <Skeleton height={180} style={{ borderRadius: 12 }} />}
     </div>
   );
+}
+
+/** Why a run found nothing new, when there's a likely reason: a quiet day isn't the same as a
+ *  search that didn't run or companies that couldn't be read. */
+function quietReason(lastRun: string, companies: { enabled: boolean; result: string }[],
+  skip: { at: string; reason: string } | null): string {
+  const reasons: string[] = [];
+  if (skip && skip.at >= new Date(Date.parse(lastRun) - 6 * 3600_000).toISOString()) {
+    reasons.push({ no_key: "Web search didn't run: no search key.", limit: "Web search didn't run: this month's limit is used up." }[skip.reason] ?? "");
+  }
+  const watched = companies.filter((c) => c.enabled);
+  const unread = watched.filter((c) => ["ERROR", "RETRY"].includes(c.result)).length;
+  if (watched.length && unread / watched.length > 0.1) reasons.push(`${n(unread)} companies couldn't be read this time; they're tried again next run.`);
+  const day = new Date(lastRun).getDay();
+  if (!reasons.length && (day === 0 || day === 6)) reasons.push("Fewer jobs are posted on weekends.");
+  return reasons.filter(Boolean).join(" ");
 }
 
 /** What to do next: follow-ups that are due, and strong fits you haven't acted on. */

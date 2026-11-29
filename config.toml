@@ -155,11 +155,18 @@ same_titles_as_jobs = true
 # The titles to search for when same_titles_as_jobs = false.
 titles = ["Software Engineer", "Software Developer", "Web Developer"]
 
-# The posting must mention at least one of these places.
+# The posting must mention at least one of these places. Leave it empty
+# (places = []) to search everywhere: your regions above still decide which
+# jobs reach your tracker, so this only widens which companies get found.
 places = ["Toronto", "Vancouver", "Ottawa", "Canada"]
 
 # Leave out postings that contain any of these words.
 skip_words = ["India"]
+
+# Job sites one search can ask at once. They share the search's result pages,
+# so fewer per search finds more companies but uses more queries. 1 = one
+# search per site; 2 is a good balance.
+sites_per_search = 2
 
 # Build searches from the sites, titles, places and skip words above: as few as
 # cover them all, asking several sites at once (site:a OR site:b) where they fit.

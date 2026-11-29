@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 // (except close, search and the link arrow).
 const PATHS: Record<string, ReactNode> = {
   copy: <><rect x="8.25" y="8.25" width="11.5" height="11.5" rx="2" /><path d="M15.75 8.25V4.25H4.25V15.75H8.25" /></>,
+  folder: <path d="M3.75 6.75V18.25H20.25V8.75H11.5L9.5 6.75Z" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
   search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 20 20" /></>,
   down: <path d="M6 9l6 6 6-6" />,
@@ -184,7 +185,7 @@ export function Confirm({ label, question, yes, onYes, disabled }: {
 
 export function Meter({ used, limit, label, note }: { used: number; limit: number; label: string; note?: string }) {
   const share = limit > 0 ? Math.min(1, used / limit) : 0;
-  const high = share > 0.85;
+  const high = share >= 0.8;
   return (
     <div className="meter">
       <div className="meter-head">
@@ -194,7 +195,8 @@ export function Meter({ used, limit, label, note }: { used: number; limit: numbe
       <div className="meter-track" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={limit} aria-valuenow={used}>
         <div className={`meter-fill ${high ? "high" : ""}`} style={{ width: `${share * 100}%` }} />
       </div>
-      {(note || high) && <p className="meter-note">{note ?? "Close to this month's limit."}</p>}
+      {(note || high) && <p className="meter-note">{note ?? (used >= limit ? "This month's limit is used up. It resets on the 1st, or raise it in Settings."
+        : `Close to this month's limit: ${(limit - used).toLocaleString()} left until the 1st.`)}</p>}
     </div>
   );
 }

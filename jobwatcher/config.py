@@ -50,6 +50,7 @@ DEFAULTS = {
         "pages_per_query": 3, "monthly_query_limit": 1000, "new_companies": "watch",
         "country": "", "career_page_lookups_per_run": 50,
         "same_titles_as_jobs": True, "built_queries": True, "my_queries": [], "skipped_queries": [],
+        "sites_per_search": 2,
     },
     # 4. Companies' own careers websites
     "career_sites": {"enabled": True, "max_new_pages_per_site": 15},
@@ -296,8 +297,8 @@ def make_my_copies(home=None):
     back to the shared versions, so `git pull` brings new defaults without conflicts."""
     global _copies_checked
     home = Path(home or BASE)
-    if _copies_checked and home == BASE:
-        return []
+    if _copies_checked and home == BASE and (home / MY_SETTINGS).exists():
+        return []  # (checked again while yours is missing, so fixing a broken shared file is picked up)
     if home == BASE:
         _copies_checked = True
     mine, shared_cfg = home / MY_SETTINGS, home / "config.toml"
@@ -498,12 +499,27 @@ def _move_company_edits(home):
     return True
 
 
+MERGE_HELP = ("{name} has an unfinished git merge in it (lines starting with <<<<<<<, ======= or >>>>>>>), so "
+              "Pathfinder can't tell which settings are yours and won't guess. Open {name} in the Pathfinder "
+              "folder, keep your own version of each marked part, delete the marker lines and save. Pathfinder "
+              "picks it up within a few seconds.")
+
+
 def load_config():
-    """Read your settings (or the older config.json). Raises ConfigError with a readable reason."""
+    """Read your settings (or the older config.json). Raises ConfigError with a readable reason.
+    A settings file left half-merged by git stops here with how to fix it: before, Pathfinder quietly
+    used the defaults instead, and people lost their settings without knowing why."""
     global _config_notice_shown
     make_my_copies()
+    shared = BASE / "config.toml"
+    if not CONFIG_PATH.exists() and shared.exists() and \
+            CONFLICT_MARKERS.search(shared.read_text(encoding="utf-8-sig", errors="replace")):
+        raise ConfigError(MERGE_HELP.format(name="config.toml"))
     if CONFIG_PATH.exists():
-        cfg, unknown = config_from_text(CONFIG_PATH.read_text(encoding="utf-8-sig"))
+        text = CONFIG_PATH.read_text(encoding="utf-8-sig")
+        if CONFLICT_MARKERS.search(text):
+            raise ConfigError(MERGE_HELP.format(name=CONFIG_PATH.name))
+        cfg, unknown = config_from_text(text)
         for item in unknown:
             log.warning("%s: ignored unknown setting %s (check the spelling).", CONFIG_PATH.name, item)
         if LEGACY_CONFIG_PATH.exists() and not _config_notice_shown:
@@ -760,13 +776,15 @@ def _title_groups(hosts, titles, places, skip_words):
     return groups
 
 
-def built_searches(hosts, titles, places, skip_words):
+def built_searches(hosts, titles, places, skip_words, sites_per_search=2):
     """As few searches as cover every job site and every title. Results only tell Pathfinder which
     companies exist (each link names its own job board), so one search can ask several sites at once:
     (site:a OR site:b). Repeated and already-covered titles and places are dropped first, then sites
     and titles are grouped so no search passes the search engine's word limit, picking the grouping
     with the fewest searches (and, when two tie, the one asking fewer sites per search, which leaves
-    more room on each result page for every site)."""
+    more room on each result page for every site). sites_per_search caps how many sites share one
+    search: they share its result pages too, so six sites in one search find far fewer companies than
+    six searches would. 2 is the balance between finding companies and using queries; 0 = no cap."""
     hosts = [hosts] if isinstance(hosts, str) else list(dict.fromkeys(hosts))
     titles = distinct_terms(t for t in titles if str(t).strip())
     places = distinct_terms(p for p in places if str(p).strip())
@@ -774,7 +792,8 @@ def built_searches(hosts, titles, places, skip_words):
     if not hosts:
         return []
     best = None
-    for size in range(1, len(hosts) + 1):
+    most = len(hosts) if not sites_per_search or sites_per_search < 1 else min(int(sites_per_search), len(hosts))
+    for size in range(1, most + 1):
         site_groups = [hosts[i:i + size] for i in range(0, len(hosts), size)]
         plan = [(sg, tg) for sg in site_groups for tg in _title_groups(sg, titles, places, skip)]
         if best is None or len(plan) < len(best):
@@ -793,7 +812,8 @@ def search_queries(cfg, include_removed=False):
     out = []
     if s.get("built_queries", True):
         hosts = [SEARCH_SITES[str(site).lower()] for site in s["sites"] if str(site).lower() in SEARCH_SITES]
-        for q in built_searches(hosts, search_titles(cfg), s["places"], s["skip_words"]):
+        for q in built_searches(hosts, search_titles(cfg), s["places"], s["skip_words"],
+                                s.get("sites_per_search", 2)):
             removed = q in skipped
             if include_removed or not removed:
                 sites = [name for name, host in SEARCH_SITES.items() if f"site:{host}" in q]

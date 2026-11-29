@@ -17,7 +17,7 @@ def fetch_board(row, state, rules, has_text, now, max_age, window_start, known_b
     """Runs in a worker thread. Downloads one board's full list (normally a single request)
     and returns every posting; filtering happens later, locally, against the saved list.
 
-    Workday and SmartRecruiters lists carry no descriptions, so a description is fetched
+    Workday, SmartRecruiters and Greenhouse lists carry no descriptions, so a description is fetched
     only for postings that could match (right title, fresh enough, in one of your regions)
     and only once: it is saved and never requested again."""
     entry = entry_for(row)
@@ -436,7 +436,9 @@ def _run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, o
         for name, c in state["companies"].items():
             c["matches"] = tracked_open.get(name, 0)
         emit("phase", name="export")
-        store.export_csv(BASE / cfg.get("all_postings_csv", "all_postings.csv"), set(state["jobs"]))
+        csv_name = cfg.get("all_postings_csv", "all_postings.csv")
+        if csv_name:  # "" turns the spreadsheet copy off
+            store.export_csv(BASE / csv_name, set(state["jobs"]))
         saved_total, saved_open = store.counts()
     finally:
         store.close()

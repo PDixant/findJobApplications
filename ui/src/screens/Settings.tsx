@@ -9,6 +9,7 @@ import { Confirm, ErrorNote, Icon, Skeleton, Tabs } from "../components/bits";
 import { toast } from "../live";
 import { hex, n } from "../format";
 import { go, useRoute } from "../router";
+import { useMeta } from "../queries";
 import { applyPaint, applyTheme, currentChoice, currentPaint, type PaintChoice, type ThemeChoice } from "../theme";
 import { ClaudeHelp, Connections, PhoneAlerts } from "./SettingsExtras";
 import { UpdatesPanel } from "../components/Update";
@@ -139,6 +140,7 @@ export function Settings() {
       <header className="page-head with-tabs">
         <h1>Settings</h1>
         <p className="lede">Saved in my_settings.toml, which is yours alone: updates to Pathfinder never change it. Runs use your changes from their next start.</p>
+        <YourFolder />
         <Tabs label="Settings" active={tab} onPick={(t) => go("settings", { tab: t })}
           items={TABS.map((t) => ({ id: t.id, label: t.label, count: changedIn(t) ? `${changedIn(t)} changed` : undefined }))} />
       </header>
@@ -719,6 +721,37 @@ const SOURCE_TEXT: Record<string, string> = {
   environment: "From a system environment variable",
 };
 
+/** Which folder this Pathfinder reads and saves in, one click from opening it. */
+function YourFolder() {
+  const meta = useMeta();
+  if (!meta.data?.folder) return null;
+  async function open() {
+    try {
+      await send("folder/open", "POST");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Couldn't open the folder.", "bad");
+    }
+  }
+  return (
+    <p className="your-folder">
+      <span>Your files are in <code title={meta.data.folder}>{meta.data.folder}</code></span>
+      <button type="button" className="text-button" onClick={open}><Icon name="folder" size={14} /> Open folder</button>
+    </p>
+  );
+}
+
+// What each key unlocks and costs, shown under its name.
+const KEY_NOTES: Record<string, string> = {
+  SERPER_API_KEY: "Finds new companies with web search. 2,500 free searches when you sign up at serper.dev.",
+  BRAVE_API_KEY: "Finds new companies with Brave's web search. About 1,000 free searches a month.",
+  SERPAPI_API_KEY: "Finds new companies with Google results. 250 free searches a month.",
+  HUNTER_API_KEY: "Finds recruiters' email addresses for Outreach. 50 free credits a month at hunter.io.",
+  ANTHROPIC_API_KEY: "Claude: fit scores, tailored resumes and email drafts. Paid per use; your monthly limit is in Claude and email.",
+  GMAIL_ADDRESS: "Only for saving email drafts straight into Gmail. Nothing is ever sent for you.",
+  GMAIL_APP_PASSWORD: "A Gmail app password (not your normal one), for saving drafts into Gmail.",
+  NTFY_TOPIC: "Phone alerts through the free ntfy app. Anyone who knows the topic name can read the alerts, so make it long and random.",
+};
+
 function Keys() {
   const keys = useQuery({ queryKey: ["keys"], queryFn: () => api<KeysData>("keys") });
   const data = keys.data;
@@ -786,6 +819,7 @@ export function KeyRow({ k }: { k: KeyStatus }) {
     <div className="key-row">
       <div className="field-label">
         <span>{k.label}</span>
+        {KEY_NOTES[k.name] && <small className="key-note">{KEY_NOTES[k.name]}</small>}
         <small className={k.set ? "key-state on" : "key-state"}>
           <Icon name={k.set ? "check" : "dash"} size={14} />
           {k.set ? `${SOURCE_TEXT[k.source ?? ""] ?? "Set"}: ${k.preview}` : "Not set"}
