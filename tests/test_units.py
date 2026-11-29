@@ -1031,7 +1031,7 @@ def test_companies_with_no_board_get_one_found(monkeypatch):
     can't read is named."""
     from jobwatcher import boards, discovery, openlists
     monkeypatch.setenv("SERPER_API_KEY", "k")
-    monkeypatch.setattr(openlists, "load_list", lambda state, now: [("breezy", "acme"), ("greenhouse", "other")])
+    monkeypatch.setattr(openlists, "load_list", lambda state, now: [("breezy", "acmeco"), ("greenhouse", "bolt")])
     monkeypatch.setitem(boards.FETCHERS, "breezy", lambda slug, host=None, auto=False: {"slug": slug, "jobs": []})
     searches = {
         '"Bolt Labs"': [("https://job-boards.greenhouse.io/othercorp", "Other Corp jobs"),
@@ -1052,19 +1052,20 @@ def test_companies_with_no_board_get_one_found(monkeypatch):
     cfg = jw.load_config()
     cfg["explore"] = {**cfg["explore"], "enabled": True}
     cfg["search"] = {**cfg["search"], "provider": "serper", "career_page_lookups_per_run": 10}
-    rows = [{"company": "Acme", "board": "auto", "enabled": "yes"},
+    rows = [{"company": "Acme Co", "board": "auto", "enabled": "yes"},
             {"company": "Bolt Labs", "board": "website", "careers_url": "https://bolt.dev/careers", "enabled": "yes"},
             {"company": "Quiet Co", "board": "website", "careers_url": "https://quiet.co/careers", "enabled": "yes"},
             {"company": "New Co", "board": "auto", "enabled": "yes"},
             {"company": "Fine Co", "board": "greenhouse", "slug": "fineco", "enabled": "yes"}]
-    state = {"companies": {"Acme": {"result": "NOT FOUND"}, "Bolt Labs": {"result": "NO JOBS READ"},
+    state = {"companies": {"Acme Co": {"result": "NOT FOUND"}, "Bolt Labs": {"result": "NO JOBS READ"},
                            "Quiet Co": {"result": "NO JOBS READ"}, "New Co": {"result": "NOT FOUND"},
                            "Fine Co": {"result": "OK"}}, "jobs": {}}
     now = dt.datetime(2026, 11, 29, 17, tzinfo=dt.timezone.utc)
     assert discovery.find_career_pages(cfg, state, rows, now) is True
     by = {r["company"]: r for r in rows}
-    assert (by["Acme"]["board"], by["Acme"]["slug"]) == ("breezy", "acme")  # from the open list, no search
+    assert (by["Acme Co"]["board"], by["Acme Co"]["slug"]) == ("breezy", "acmeco")  # from the open list, no search
     assert not any("Acme" in q for q in asked)
+    # "bolt" in the list is not Bolt Labs: only a full-name match counts, so it was searched for instead
     assert (by["Bolt Labs"]["board"], by["Bolt Labs"]["slug"]) == ("lever", "bolt")  # not Other Corp's board
     assert by["New Co"]["board"] == "website" and by["New Co"]["careers_url"] == "https://newco.com/careers"
     assert by["Fine Co"]["board"] == "greenhouse" and len(asked) == 3

@@ -435,8 +435,9 @@ def boards_from_open_list(state, rows, now, todo, limit=100):
         if last and now - last < dt.timedelta(days=60):
             continue
         checked[r["company"]] = now.astimezone().date().isoformat()
-        names = {norm_name(r["company"]), norm_name(NAME_ENDINGS.sub("", r["company"].strip()))} - {""}
-        for provider, slug in [b for n in names for b in by_name.get(n, [])]:
+        # Only the full name: a shortened one ("Phoenix" for Phoenix Labs) is too often another company.
+        name = norm_name(re.sub(r"\(.*?\)", "", r["company"]))
+        for provider, slug in (by_name.get(name, []) if len(name) >= 5 else []):
             if board_key(provider, slug) in watched:
                 continue
             try:
