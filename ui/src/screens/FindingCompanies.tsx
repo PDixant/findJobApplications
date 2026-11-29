@@ -6,6 +6,11 @@ import { n, when } from "../format";
 import { toast } from "../live";
 import { go } from "../router";
 
+/** Where to look for a company yourself: its home page, or a web search when that isn't known. */
+export function siteFor(c: { company: string; home_page: string }) {
+  return c.home_page || `https://www.google.com/search?q=${encodeURIComponent(`${c.company} careers`)}`;
+}
+
 // Finding companies: how many new companies web search turned up each day, and what every search
 // found on its last run. A drop shows at once, and a search that finds nothing can be removed with
 // evidence (Settings, Finding companies, Remove).
@@ -17,14 +22,15 @@ type Scored = {
   query: string; retired: string | null; retired_at: string | null; runs: number; results: number; boards: number;
   new: number; overlap: number; matches: number; companies: string[]; last: { at: string; results: Hit[] } | null;
 };
-type Missing = { company: string; reason: "no_page" | "no_jobs"; system?: string; looked_up?: string };
+type Missing = { company: string; region: string; reason: "no_page" | "no_jobs"; why: string; system: string;
+  looked_up: string; careers_url: string; home_page: string };
 type Discovery = {
   days: Day[];
   last: { at: string; provider: string; queries: number; boards: number; added: number; failed: string; searches: Search[] } | null;
   last_skip: { at: string; reason: "no_key" | "limit" | "no_searches" } | null;
   enabled: boolean; used: number; limit: number;
   explore?: { enabled: boolean; per_run: number; checked: number; total: number; kept: number; last_run: string | null };
-  searches?: Scored[]; judge_after?: number; remove_weak?: boolean; missing?: Missing[];
+  searches?: Scored[]; judge_after?: number; remove_weak?: boolean;
 };
 
 const OUTCOME: Record<Hit["outcome"], string> = {
@@ -51,7 +57,7 @@ export function FindingCompanies() {
   const d = useQuery({ queryKey: ["discovery"], queryFn: () => api<Discovery>("discovery"), staleTime: 60_000 });
   const tip = useTip();
   if (!d.data) return null;
-  if (!d.data.enabled) return <OtherSources data={d.data} />;
+  if (!d.data.enabled) return <><OtherSources data={d.data} /><MissingBoards card /></>;
   const { days, last, last_skip } = d.data;
   const total = days.reduce((s, x) => s + x.added, 0);
   const max = Math.max(1, ...days.map((x) => x.added));
@@ -90,7 +96,7 @@ export function FindingCompanies() {
       {last?.failed && <p className="hint">The last search stopped early: {last.failed}</p>}
       <SearchScores data={d.data} />
       <OtherSources data={d.data} inside />
-      <MissingBoards data={d.data} />
+      <MissingBoards />
     </section>
   );
 }
@@ -201,41 +207,84 @@ function ScoreRow({ s, open, onToggle, children }: { s: Scored; open: boolean; o
   );
 }
 
-const MISSING_WHY: Record<Missing["reason"], string> = {
-  no_page: "No job board or careers page found yet",
-  no_jobs: "Its careers page shows nothing Pathfinder can read",
-};
+/** Companies Pathfinder still can't read jobs from, and why: to save as a spreadsheet, copy, or work
+ *  through here by opening each one's home page and adding its careers page. */
+export function MissingBoards({ card = false }: { card?: boolean }) {
+  const list = useQuery({ queryKey: ["companies-missing"], queryFn: () => api<Missing[]>("companies/missing"), staleTime: 60_000 });
+  const [saved, setSaved] = useState<string | null>(null);
+  const rows = list.data ?? [];
+  if (!rows.length) return null;
+  const systems = rows.filter((m) => m.system).length;
 
-/** Companies Pathfinder still can't read jobs from, and why. */
-function MissingBoards({ data }: { data: Discovery }) {
-  const list = data.missing ?? [];
-  if (!list.length) return null;
-  const systems = list.filter((m) => m.system).length;
-  return (
-    <details className="finding-other finding-missing">
-      <summary>{plural(list.length, "company", "companies")} still with no job board Pathfinder can read</summary>
+  async function save() {
+    try {
+      const r = await send<{ file: string; count: number }>("companies/missing/save", "POST");
+      setSaved(r.file);
+      toast(`Saved ${plural(r.count, "company", "companies")} to ${r.file} in your Pathfinder folder.`, "good",
+        { label: "Show the folder", run: () => { void send("folder/open", "POST"); } });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "That didn't save. Try again.", "bad");
+    }
+  }
+
+  async function copy() {
+    const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const lines = [["Company", "Region", "Why", "Job system", "Careers page", "Home page"].join(","),
+      ...rows.map((m) => [m.company, m.region, m.why, m.system, m.careers_url, m.home_page].map((v) => cell(v ?? "")).join(","))];
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      toast(`Copied ${plural(rows.length, "company", "companies")}. Paste them anywhere, like a spreadsheet or a chat.`, "good");
+    } catch {
+      toast("Couldn't copy. Use Save as spreadsheet instead.", "bad");
+    }
+  }
+
+  const body = (
+    <>
       <p className="hint">
-        Each run looks some of these up: the open company list first, then one web search each. A company that gets a board
-        or a readable careers page leaves this list, and its jobs are read in the same run. <strong>Find job boards</strong> at
-        the top of this page looks them all up now.{systems ? ` ${plural(systems, "careers page")} ${systems === 1 ? "uses" : "use"} a job system Pathfinder can't read yet.` : ""}
+        Pathfinder looks some of these up each run: the open company list first, then one web search each. A company that
+        gets a board or a readable careers page leaves this list. <strong>Find job boards</strong> at the top of this page looks
+        them all up now. To add one yourself, open its home page, find its careers page, then open the company below and
+        paste it into <strong>Careers page</strong>.{systems ? ` ${plural(systems, "careers page")} ${systems === 1 ? "uses" : "use"} a job system Pathfinder can't read yet.` : ""}
       </p>
+      <div className="missing-actions">
+        <button type="button" className="button small" onClick={save}>Save as spreadsheet</button>
+        <button type="button" className="button small" onClick={copy}>Copy list</button>
+        {saved && <span className="hint">Saved as {saved} in your Pathfinder folder.</span>}
+      </div>
       <div className="table-wrap">
-        <table className="data compact">
-          <thead><tr><th>Company</th><th>Why</th><th>Job system</th><th>Looked up</th></tr></thead>
+        <table className="data compact missing-table">
+          <thead><tr><th>Company</th><th>Why</th><th>Job system</th><th>Looked up</th><th>Home page</th></tr></thead>
           <tbody>
-            {list.map((m) => (
+            {rows.map((m) => (
               <tr key={m.company}>
-                <td>{m.company}</td>
-                <td>{MISSING_WHY[m.reason]}</td>
-                <td>{m.system ?? ""}</td>
+                <td><button type="button" className="text-button" onClick={() => go("companies", { c: m.company })}>{m.company}</button>
+                  {m.region && <span className="cell-sub">{m.region}</span>}</td>
+                <td>{m.why}</td>
+                <td>{m.system}</td>
                 <td>{m.looked_up ? day(m.looked_up) : "Not yet"}</td>
+                <td>{m.home_page
+                  ? <External href={m.home_page}>{m.home_page.replace(/^https:\/\//, "").replace(/\/$/, "")}</External>
+                  : <External href={siteFor(m)}>Search the web</External>}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-    </details>
+    </>
   );
+  const summary = `${plural(rows.length, "company", "companies")} with no job board Pathfinder can read`;
+  if (card) {
+    return (
+      <section className="card finding" aria-labelledby="missing-title">
+        <details className="finding-missing">
+          <summary id="missing-title">{summary}</summary>
+          {body}
+        </details>
+      </section>
+    );
+  }
+  return <details className="finding-other finding-missing"><summary>{summary}</summary>{body}</details>;
 }
 
 /** How far through the open company list you are. */

@@ -779,8 +779,20 @@ def test_search_scores_and_bringing_a_search_back(client):
     d = client.get("/api/discovery").json()
     gone = next(s for s in d["searches"] if s["query"] == query)
     assert gone["retired"] == "No new companies in 6 runs" and gone["runs"] == 6 and gone["overlap"] == 30
-    assert d["missing"] == [{"company": "Quiet Co", "reason": "no_jobs", "system": "Jobvite"}]
     assert client.post("/api/search/bring-back", json={"query": query}).json() == {"ok": True}
     after = jw.load_json(jw.STATE_PATH, {})["search"]
     assert query not in after["retired"] and query not in after["scores"]
     assert client.post("/api/search/bring-back", json={}).status_code == 400
+
+
+def test_companies_without_a_board_can_be_saved_and_each_has_a_home_page(client):
+    rows = client.get("/api/companies").json()
+    assert all("home_page" in c for c in rows)
+    missing = client.get("/api/companies/missing").json()
+    assert missing and all(m["why"] and "home_page" in m for m in missing)
+    saved = client.post("/api/companies/missing/save").json()
+    assert saved["count"] == len(missing) and saved["file"] == "companies_without_a_board.csv"
+    with open(HOME / saved["file"], encoding="utf-8-sig") as f:
+        sheet = list(csv.DictReader(f))
+    assert [r["Company"] for r in sheet] == [m["company"] for m in missing]
+    assert set(sheet[0]) == {"Company", "Region", "Priority", "Why", "Job system", "Looked up", "Careers page", "Home page"}

@@ -36,6 +36,7 @@ export function CompanyForm({ c, locked }: { c: Company; locked: boolean }) {
         `companies?name=${encodeURIComponent(c.company)}`, "PATCH", body);
       toast(r.queued ? r.detail ?? "Saved. It takes effect when the run finishes." : `Saved ${c.company}.`, "good");
       await client.invalidateQueries({ queryKey: ["companies"] });
+      client.invalidateQueries({ queryKey: ["companies-missing"] });
     } catch (e) {
       toast(e instanceof Error ? e.message : "That didn't save.", "bad");
     } finally {
@@ -117,6 +118,7 @@ export function AddCompanies({ disabled, onClose }: { disabled: boolean; onClose
       setLink("");
       setName("");
       await client.invalidateQueries({ queryKey: ["companies"] });
+      client.invalidateQueries({ queryKey: ["companies-missing"] });
     } catch (e) {
       toast(e instanceof Error ? e.message : "That company wasn't added.", "bad");
     } finally {
@@ -145,6 +147,7 @@ export function AddCompanies({ disabled, onClose }: { disabled: boolean; onClose
       toast(`Imported. ${n(r.added)} new, ${n(r.updated)} filled in.`, "good");
       setPreview(null);
       await client.invalidateQueries({ queryKey: ["companies"] });
+      client.invalidateQueries({ queryKey: ["companies-missing"] });
     } catch (e) {
       toast(e instanceof Error ? e.message : "Nothing was imported.", "bad");
     } finally {

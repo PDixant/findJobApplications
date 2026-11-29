@@ -104,6 +104,9 @@ def notify(count, sample):
         pass
 
 
+DROPPED_SOURCES = ("weworkremotely", "jobicy", "hackernews", "adzuna")  # feeds removed 2026-11-29
+
+
 def notify_text(title, message):
     try:
         from plyer import notification  # optional: pip install plyer
@@ -210,7 +213,8 @@ def fetch_all(cfg, state, store, rows, rules, now, max_age, window_start, verify
                   "last_ok": prev.get("last_ok")}  # checked = the last attempt; last_ok = the last good read
         if out.get("deferred"):
             record.update({k: prev[k] for k in ("provider", "slug", "open") if k in prev})
-            record.update(result="RETRY", error=f"Paused: {out['deferred']}. Retried next run.")
+            record.update(result="RETRY", error=f"Paused: {out['deferred']}. Retried next run.",
+                          before=prev.get("before") if prev.get("result") == "RETRY" else prev.get("result"))
             state["companies"][company] = record
             stats["deferred"] += 1
             continue
@@ -370,6 +374,13 @@ def _run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, o
     SETTINGS["window_days"] = max_age.total_seconds() / 86400
     SETTINGS["unsorted_pages"] = int(cfg.get("unsorted_scan_pages", 25))
 
+    # Job feeds Pathfinder no longer reads (they make you sign up to apply): drop what they left
+    # behind. Matches you gave a status or a note are kept.
+    for key, j in list(state["jobs"].items()):
+        if key.split(":", 1)[0] in DROPPED_SOURCES and (j.get("status") or "New") == "New" and not j.get("notes"):
+            del state["jobs"][key]
+    state.pop("feeds", None)
+
     # Clear out postings left over from older, looser settings: ones that were already
     # older than the limit when found. Anything you have given a status or note is kept.
     pruned = 0
@@ -425,6 +436,9 @@ def _run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, o
         rows = [r for r in rows if r["company"] in set(only)]
 
     store = PostingStore(BASE / cfg.get("postings_db", "postings.db"))
+    gone = store.forget_providers(DROPPED_SOURCES)
+    if gone:
+        log.info("Removed %d saved postings from job feeds Pathfinder no longer reads.", gone)
     try:
         stats = Counter()
         if not offline:  # step 1: download

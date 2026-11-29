@@ -1211,6 +1211,13 @@ code { font-family: var(--font-mono); font-size: 0.85em; }
 .retired-searches li button { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
 .retired-why { display: block; margin: var(--s1) 0 0; }
 .finding-missing summary { cursor: pointer; font: 500 14px/20px var(--font-sans); }
+.missing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin: var(--s3) 0; }
+.missing-actions .hint { margin: 0; }
+.missing-table td:first-child .text-button { text-align: left; }
+.missing-table .cell-sub { display: block; }
+.missing-table td { white-space: normal; }
+.site-link { display: inline-flex; vertical-align: -2px; margin-left: var(--s2); color: var(--text-tertiary); }
+.site-link:hover, .site-link:focus-visible { color: var(--text); }
 .finding-missing table { margin-top: var(--s3); }
 .finding-other { margin-top: var(--s6); padding-top: var(--s5); border-top: 1px solid var(--line); }
 .finding-other h3 { font: 500 14px/20px var(--font-sans); margin: 0 0 var(--s3); }

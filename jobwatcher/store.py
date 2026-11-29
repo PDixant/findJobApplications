@@ -90,6 +90,13 @@ class PostingStore:
         r = self.db.execute("SELECT COUNT(*), SUM(open) FROM postings").fetchone()
         return r[0] or 0, r[1] or 0
 
+    def forget_providers(self, providers):
+        """Delete every saved posting from these sources. Returns how many went."""
+        marks = ",".join("?" * len(providers))
+        n = self.db.execute(f"DELETE FROM postings WHERE provider IN ({marks})", tuple(providers)).rowcount
+        self.db.commit()  # always: an open transaction would block edits made while a run goes
+        return n
+
     def export_csv(self, path, tracked, hours=24, now=None):
         """The 'all postings' list for Excel: open postings first seen in the last `hours` hours
         (0 for every open posting), newest first. Each run rewrites it, so it never grows past a

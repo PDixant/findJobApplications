@@ -20,6 +20,17 @@ REFRESH_LIST = dt.timedelta(days=7)
 READABLE = ("greenhouse", "ashby", "lever", "bamboohr", "breezy")
 
 
+def download_list():
+    """The list from GitHub, which serves it as plain text (so the JSON-only reader would refuse it)."""
+    from .website import get_page  # website.py imports the job boards, which this module imports too
+    try:
+        got = get_page(LIST_URL, accept="application/json,text/plain;q=0.9,*/*;q=0.5", max_bytes=20_000_000)
+        return json.loads(got[1]) if got else None
+    except (ValueError, RateLimited, requests.RequestException) as exc:
+        log.info("Open company list: download failed (%s).", exc.__class__.__name__)
+        return None
+
+
 def load_list(state, now):
     """[(provider, slug)] from the open list, downloaded once a week and kept in the folder."""
     path = BASE / LIST_FILE
@@ -27,7 +38,7 @@ def load_list(state, now):
     fetched = parse_date(st.get("list_downloaded"))
     data = None
     if not path.exists() or not fetched or now - fetched > REFRESH_LIST:
-        data = get_json(LIST_URL)
+        data = download_list()
         if isinstance(data, dict) and isinstance(data.get("boards"), dict):
             tmp = path.with_name(path.stem + ".saving.json")
             tmp.write_text(json.dumps(data), encoding="utf-8")

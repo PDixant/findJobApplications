@@ -193,6 +193,7 @@ export type Company = {
   board: string;
   slug: string;
   careers_url: string;
+  home_page: string;
   domain: string;
   ats: string;
   hubs: string;

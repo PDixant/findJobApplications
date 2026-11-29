@@ -396,21 +396,72 @@ def board_fits_company(provider, slug, title, company):
     "Acme" can't attach some other company's board."""
     name, s, t = norm_name(company), norm_name(slug), norm_name(title or "")
     short = norm_name(NAME_ENDINGS.sub("", company.strip()))
+    # The title only counts when it starts with the company: "Hillel at Simon Fraser University"
+    # mentions SFU, but its board isn't SFU's.
     return bool(name) and (name in s or (short and len(short) >= 4 and short in s)
-                           or (len(s) >= 4 and s in name) or name in t or (short and len(short) >= 4 and short in t))
+                           or (len(s) >= 4 and s in name) or t.startswith(name)
+                           or (short and len(short) >= 4 and t.startswith(short)))
+
+
+# Hosts that are job systems, not a company's own site: no home page can be worked out from them.
+JOB_SYSTEM_HOSTS = ("greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com", "smartrecruiters.com",
+                    "workable.com", "bamboohr.com", "breezy.hr", "rippling.com", "gem.com", "icims.com", "taleo.net",
+                    "successfactors", "jobvite.com", "oraclecloud.com", "eightfold.ai", "phenompeople.com",
+                    "adp.com", "ultipro.com", "paylocity.com", "dayforcehcm.com", "avature.net", "applytojob.com",
+                    "recruitee.com", "teamtailor.com", "personio.", "pinpointhq.com", "linkedin.com", "indeed.com")
+CAREER_SUBDOMAINS = {"careers", "career", "jobs", "job", "join", "work", "apply", "talent", "recruiting", "hiring", "hire"}
+
+
+def home_page(row):
+    """The company's own website, to look for its careers page yourself: its domain if the list
+    has one, else the site its careers page is on. Empty when only a job system's address is known."""
+    domain = (row.get("domain") or "").strip().lower().removeprefix("https://").removeprefix("http://").strip("/")
+    if domain and "." in domain and not any(h in domain for h in JOB_SYSTEM_HOSTS):
+        return f"https://{domain.split('/')[0]}/"
+    url = (row.get("careers_url") or "").strip()
+    host = (urlparse(url if "://" in url else f"https://{url}").hostname or "").lower() if url else ""
+    if not host or any(h in host for h in JOB_SYSTEM_HOSTS):
+        return ""
+    labels = host.split(".")
+    if len(labels) > 2 and labels[0] in CAREER_SUBDOMAINS:
+        labels = labels[1:]
+    return f"https://{'.'.join(labels)}/"
+
+
+WHY_TEXT = {"no_page": "No job board or careers page found yet",
+            "no_jobs": "Its careers page shows nothing Pathfinder can read"}
+
+
+def companies_without_boards(rows, state):
+    """Every watched company Pathfinder can't read jobs from, with what's known about each:
+    for the Companies screen, and the spreadsheet you can work through yourself."""
+    looked = state.get("missing_boards") or {}
+    out = []
+    for r in rows:
+        why = _missing(r, state)
+        if not why:
+            continue
+        info = looked.get(r["company"], {})
+        out.append({"company": r["company"], "region": r.get("region", ""), "priority": r.get("priority", ""),
+                    "reason": why, "why": WHY_TEXT[why], "system": info.get("system", ""),
+                    "looked_up": info.get("looked_up", ""), "careers_url": r.get("careers_url", ""),
+                    "home_page": home_page(r)})
+    return sorted(out, key=lambda m: m["company"].lower())
 
 
 def _missing(row, state):
     """Why a company needs a board looked up, or None."""
     board = (row.get("board") or "auto").lower()
-    result = state["companies"].get(row["company"], {}).get("result")
+    last = (state.get("companies") or {}).get(row["company"], {})
+    result = last.get("before") if last.get("result") == "RETRY" else last.get("result")  # a paused board keeps its last
     if board in MANUAL_BOARDS or row.get("region") == "From config file" or not is_enabled(row):
         return None
     if result == "NO JOBS READ":
         return "no_jobs"  # a careers page that shows nothing Pathfinder can read
-    if board in ("auto", "") or row.get("status") == "not_found" or result == "NOT FOUND":
+    if result == "NOT FOUND" or row.get("status") == "not_found" or (board in ("auto", "") and result is None
+                                                                      and not row.get("careers_url")):
         return "no_page" if not row.get("careers_url") else "no_jobs"
-    return None
+    return None  # read fine, or not tried yet: a run reads its careers page first
 
 
 def boards_from_open_list(state, rows, now, todo, limit=100):
@@ -497,21 +548,23 @@ def find_career_pages(cfg, state, rows, now, all_now=False):
         return changed
     log.info("Looking up job boards and careers pages for %d companies...", len(todo))
     board_sites = " OR ".join(f"site:{h}" for h in SEARCH_SITES.values())
-    queries = 0
-    for r in todo:
-        if CANCEL.is_set():
-            break
+    stop = threading.Event()
+
+    def look_up(r):
+        """One company's search (and, when nothing fits, a look at its careers page). Never raises:
+        one company's trouble (a slow site, a refusal) mustn't stop the rest."""
+        if stop.is_set() or CANCEL.is_set():
+            return r, None, None, None
         board_only = bool(r.get("careers_url"))  # it has a careers page; look for its job board
         query = f'"{r["company"]}" ({board_sites})' if board_only else f'"{r["company"]}" careers jobs'
         try:
             results = search_page(provider, key, query, 1, "any", cfg["search"].get("country", ""))
         except SearchError as exc:
-            log.warning("Board lookup stopped: %s.", exc)
-            break
-        queries += 1
-        tried[r["company"]] = today
-        info = missing.setdefault(r["company"], {})
-        info["looked_up"] = today
+            stop.set()
+            return r, None, None, str(exc)
+        except Exception as exc:
+            log.info("  SKIP   %s: %s", r["company"], exc)
+            return r, None, None, None
         hit = None
         for link, title in results[:8]:
             b = board_from_url(link)
@@ -521,27 +574,45 @@ def find_career_pages(cfg, state, rows, now, all_now=False):
             if not b and not board_only and looks_like_company_site(link, r["company"]):
                 hit = ("site", None, link)
                 break
-        if hit is None:
-            if board_only and r.get("careers_url"):
+        system = None
+        if hit is None and board_only:
+            try:
                 page = get_page(r["careers_url"]) if robots_allow(r["careers_url"]) else None
                 system = system_on_page(*(page or (r["careers_url"], "")))
+            except Exception:  # slow or refusing site: the system just goes unnamed
+                pass
+        return r, ("hit", hit, system), True, None
+
+    queries = 0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for r, outcome, searched, failed in pool.map(look_up, todo):
+            if failed:
+                log.warning("Board lookup stopped: %s.", failed)
+            if not searched:
+                continue
+            queries += 1
+            tried[r["company"]] = today
+            info = missing.setdefault(r["company"], {})
+            info["looked_up"] = today
+            _, hit, system = outcome
+            if hit is None:
                 if system:
                     info["system"] = system
-            log.info("  NONE   %s: no confident match%s", r["company"],
-                     f" (its careers page uses {info['system']})" if info.get("system") else "")
-            continue
-        if hit[0] == "board":
-            r.update(board=hit[1][0], slug=hit[1][1], status="", verified="")
-            log.info("  BOARD  %s: %s %s", r["company"], hit[1][0], hit[1][1])
-            emit("company_added", company=r["company"], board=hit[1][0], how="board lookup", new=False)
-        else:
-            r.update(careers_url=clean_url(hit[2]), board="website", slug="", status="", verified="")
-            log.info("  PAGE   %s: %s", r["company"], r["careers_url"])
-            tried.pop(r["company"], None)  # if the page turns out unreadable, its board is searched for next run
-        r["notes"] = _append_note(r.get("notes"), f"{'job board' if hit[0] == 'board' else 'careers page'} found by search {today}")
-        state["companies"].pop(r["company"], None)
-        missing.pop(r["company"], None)
-        changed = True
+                log.info("  NONE   %s: no confident match%s", r["company"],
+                         f" (its careers page uses {system})" if system else "")
+                continue
+            if hit[0] == "board":
+                r.update(board=hit[1][0], slug=hit[1][1], status="", verified="")
+                log.info("  BOARD  %s: %s %s", r["company"], hit[1][0], hit[1][1])
+                emit("company_added", company=r["company"], board=hit[1][0], how="board lookup", new=False)
+            else:
+                r.update(careers_url=clean_url(hit[2]), board="website", slug="", status="", verified="")
+                log.info("  PAGE   %s: %s", r["company"], r["careers_url"])
+                tried.pop(r["company"], None)  # if the page turns out unreadable, its board is searched for next run
+            r["notes"] = _append_note(r.get("notes"), f"{'job board' if hit[0] == 'board' else 'careers page'} found by search {today}")
+            state["companies"].pop(r["company"], None)
+            missing.pop(r["company"], None)
+            changed = True
     used[month] = used.get(month, 0) + queries
     return changed
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { RESULT_ORDER, resultInfo, shownResult, type Company } from "../api";
-import { Drawer, Empty, ErrorNote, External, SearchInput } from "../components/bits";
+import { Drawer, Empty, ErrorNote, External, Icon, SearchInput } from "../components/bits";
 import { Table, TableSkeleton } from "../components/Table";
 import { ago, n, when } from "../format";
 import { useCompanies, useJobs, useSummary } from "../queries";
@@ -9,7 +9,7 @@ import { useLive } from "../live";
 import { AddCompanies, CompanyForm } from "./CompanyEditing";
 import { useRunActions } from "../components/RunControls";
 import { go, useRoute } from "../router";
-import { FindingCompanies } from "./FindingCompanies";
+import { FindingCompanies, siteFor } from "./FindingCompanies";
 
 function Result({ result }: { result: string }) {
   const info = resultInfo(result);
@@ -27,12 +27,23 @@ function boardOf(c: Company) {
   return "";
 }
 
+function SiteLink({ c }: { c: Company }) {
+  return (
+    <a className="site-link" href={siteFor(c)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
+      title={c.home_page ? `Open ${c.home_page}` : `Search the web for ${c.company}`}
+      aria-label={c.home_page ? `${c.company} home page` : `Search the web for ${c.company}`}>
+      <Icon name={c.home_page ? "external" : "search"} size={14} />
+    </a>
+  );
+}
+
 const columns: ColumnDef<Company, any>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
   { id: "company", header: "Company", accessorFn: (c) => c.company.toLowerCase(), size: 240,
     cell: (c) => (
       <span className={`cell-stack ${c.row.original.enabled ? "" : "is-off"}`}>
         <span className="cell-main">{c.row.original.company}
-          {c.row.original.pending && <span className="pending-mark" title="Edited during a run; saved when it finishes">edited</span>}</span>
+          {c.row.original.pending && <span className="pending-mark" title="Edited during a run; saved when it finishes">edited</span>}
+          <SiteLink c={c.row.original} /></span>
         <span className="cell-sub">{c.row.original.region || "No region"}</span>
       </span>
     ) },
@@ -159,12 +170,18 @@ function CompanyDetails({ c, locked }: { c: Company; locked: boolean }) {
           {c.last_ok && c.last_ok !== c.checked ? `Last read well ${when(c.last_ok)}.` : ""}
         </p>
         {lookYourself && <p><External href={c.careers_url}>Open its careers page</External> to see everything yourself.</p>}
+        {["NO JOBS READ", "NOT FOUND"].includes(shown) && (
+          <p>{c.home_page ? <External href={c.home_page}>Open its home page</External> : <External href={siteFor(c)}>Search the web for it</External>}
+            {" "}to find its careers page, then paste it into <strong>Careers page</strong> under Edit below.</p>
+        )}
       </div>
       <section className="sheet-section" aria-label="About the company">
         <dl className="facts">
           <div><dt>Region</dt><dd>{c.region || "Not set"}{c.hubs && c.hubs !== c.region ? ` (hubs: ${c.hubs})` : ""}</dd></div>
           <div><dt>Board</dt><dd>{c.found_on ? boardOf(c) : c.board && c.board !== "auto"
             ? `${boardOf(c)} (set in your company list, not found there)` : "None found yet"}</dd></div>
+          <div><dt>Home page</dt><dd>{c.home_page ? <External href={c.home_page}>{c.home_page.replace(/^https:\/\//, "").replace(/\/$/, "")}</External>
+            : <><span className="quiet">Not known. </span><External href={siteFor(c)}>Search the web</External></>}</dd></div>
           {c.careers_url && <div><dt>Careers page</dt><dd>{blocked ? c.careers_url : <External href={c.careers_url}>{c.careers_url}</External>}</dd></div>}
           <div><dt>Open postings</dt><dd className="num">{c.open ?? "Not read"}</dd></div>
           {c.domain && <div><dt>Email domain</dt><dd>{c.domain}</dd></div>}

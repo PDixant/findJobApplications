@@ -4,6 +4,7 @@ job_watcher_state.json
 postings.db
 all_postings.csv
 open_company_list.json
+companies_without_a_board.csv
 open_company_list.saving.json
 ~$*
 *.saving.xlsx

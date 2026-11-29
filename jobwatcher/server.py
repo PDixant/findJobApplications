@@ -25,7 +25,8 @@ from .config import *  # noqa: F401,F403
 from .companies import *  # noqa: F401,F403
 from .tracker import *  # noqa: F401,F403
 from .tracked import *  # noqa: F401,F403
-from .discovery import add_company, bring_back_search, import_companies, search_matches
+from .discovery import (add_company, bring_back_search, companies_without_boards, home_page, import_companies,
+                        search_matches)
 from .openlists import progress as explore_progress
 from .runner import run_once, refresh_scores
 from .scheduler import Scheduler
@@ -634,7 +635,6 @@ def create_app(token, dev=False, schedule=False):
                 **{k: sc.get(k, 0) for k in ("runs", "results", "boards", "new", "overlap")},
                 "matches": search_matches(state, sc), "companies": (sc.get("companies") or [])[-8:],
                 "last": latest.get(query)})
-        missing = state.get("missing_boards") or {}
         return {"days": search_days(history, log_text=log_text), "last": history[-1] if history else None,
                 "last_skip": st.get("last_skip"), "enabled": bool(cfg["search"]["enabled"]),
                 "used": (st.get("queries_by_month") or {}).get(month, 0),
@@ -642,7 +642,7 @@ def create_app(token, dev=False, schedule=False):
                 "explore": explore_progress(state, cfg), "searches": searches,
                 "judge_after": int(cfg["search"].get("judge_after_runs", 6)),
                 "remove_weak": bool(cfg["search"].get("remove_weak_searches", True)),
-                "missing": [{"company": c, **v} for c, v in sorted(missing.items(), key=lambda kv: kv[0].lower())]}
+}
 
     @app.post("/api/search/bring-back")
     def search_bring_back(body: dict = Body(...)):
@@ -1026,8 +1026,39 @@ def create_app(token, dev=False, schedule=False):
                         "checked": c.get("checked"), "last_ok": c.get("last_ok"), "partial": bool(c.get("partial")),
                         "found_on": c.get("provider") or "",
                         "found_slug": c.get("slug") or "", "open": c.get("open"), "matches": c.get("matches", 0),
-                        "pending": r["company"] in pending, "from_config": r.get("region") == "From config file"})
+                        "pending": r["company"] in pending, "from_config": r.get("region") == "From config file",
+                        "home_page": home_page(r)})
         return out
+
+    MISSING_FILE = "companies_without_a_board.csv"
+    MISSING_COLUMNS = [("company", "Company"), ("region", "Region"), ("priority", "Priority"), ("why", "Why"),
+                       ("system", "Job system"), ("looked_up", "Looked up"), ("careers_url", "Careers page"),
+                       ("home_page", "Home page")]
+
+    @app.get("/api/companies/missing")
+    def companies_missing():
+        """Watched companies Pathfinder can't read jobs from, and why."""
+        cfg = config_or_fail()
+        return companies_without_boards(files.company_rows(cfg), files.state())
+
+    @app.post("/api/companies/missing/save")
+    def save_companies_missing():
+        """Write that list as a spreadsheet in your Pathfinder folder, to work through yourself or share."""
+        cfg = config_or_fail()
+        found = companies_without_boards(files.company_rows(cfg), files.state())
+        path = BASE / MISSING_FILE
+        tmp = path.with_name(path.stem + ".saving.csv")
+        with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            w.writerow([label for _, label in MISSING_COLUMNS])
+            for m in found:
+                w.writerow([m.get(k, "") for k, _ in MISSING_COLUMNS])
+        try:
+            replace_file(tmp, path)
+        except PermissionError:
+            tmp.unlink(missing_ok=True)
+            raise HTTPException(409, f"{MISSING_FILE} is open in another program. Close it and try again.") from None
+        return {"path": str(path), "file": MISSING_FILE, "count": len(found)}
 
     @app.patch("/api/companies")
     def edit_company(name: str, body: dict = Body(...)):

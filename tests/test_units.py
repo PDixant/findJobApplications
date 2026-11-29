@@ -931,7 +931,7 @@ def test_open_company_list_keeps_only_boards_with_jobs_for_you(tmp_path, monkeyp
     from jobwatcher.filters import Rules
     monkeypatch.setattr(explore, "BASE", tmp_path)
     listing = {"boards": {"greenhouse": ["near", "far", "watched"], "lever": ["closeby"], "personio": ["eu"]}}
-    monkeypatch.setattr(explore, "get_json", lambda url, params=None: listing)
+    monkeypatch.setattr(explore, "download_list", lambda: listing)
     jobs = {"near": [{"title": "Frontend Engineer", "locations": ["Vancouver, BC"]}],
             "far": [{"title": "Frontend Engineer", "locations": ["Berlin"]}],
             "closeby": [{"title": "Sales Lead", "locations": ["Vancouver, BC"]}]}
@@ -1083,3 +1083,91 @@ def test_a_run_tells_you_which_companies_it_added(monkeypatch):
     assert sent == [("2 companies added to Pathfinder", "Newco, Acme")]
     many = [(f"Co {i}", "search") for i in range(15)]
     assert alerts.companies_message(many)[1].endswith("and 3 more")
+
+
+def test_the_open_list_downloads_though_github_serves_it_as_text(monkeypatch):
+    """raw.githubusercontent.com labels the file text/plain; the JSON-only reader refused it."""
+    from jobwatcher import openlists, website
+    monkeypatch.setattr(website, "get_page", lambda url, **k: (url, '{"boards": {"greenhouse": ["acme"]}}'))
+    assert openlists.download_list() == {"boards": {"greenhouse": ["acme"]}}
+
+    def refused(url, **k):
+        raise jw.RateLimited("raw.githubusercontent.com asked to slow down")
+    monkeypatch.setattr(website, "get_page", refused)
+    assert openlists.download_list() is None
+
+
+def test_a_slow_site_or_another_orgs_board_never_spoils_a_lookup(monkeypatch):
+    """A careers site that refuses (429) is skipped instead of failing the run, and a board whose
+    result merely mentions the company (Hillel at SFU) isn't taken as the company's own."""
+    from jobwatcher import discovery
+    monkeypatch.setenv("SERPER_API_KEY", "k")
+    results = {
+        "Simon Fraser University": [("https://job-boards.greenhouse.io/hillel", "Hillel at Simon Fraser University")],
+        "Vancity": [],
+        "Copperleaf": [("https://jobs.smartrecruiters.com/IFS1", "Copperleaf - Software Developer")],
+    }
+    monkeypatch.setattr(discovery, "search_page",
+                        lambda provider, key, query, page, look_back, country="":
+                        next(v for k, v in results.items() if f'"{k}"' in query))
+
+    def refuses(url):
+        raise jw.RateLimited("www.vancity.com asked to slow down")
+    monkeypatch.setattr(discovery, "robots_allow", refuses)
+    cfg = jw.load_config()
+    cfg["explore"] = {**cfg["explore"], "enabled": False}
+    cfg["search"] = {**cfg["search"], "provider": "serper"}
+    rows = [{"company": c, "board": "website", "careers_url": f"https://{c.split()[0].lower()}.example/careers",
+             "enabled": "yes"} for c in results]
+    state = {"companies": {c: {"result": "NO JOBS READ"} for c in results}, "jobs": {}}
+    discovery.find_career_pages(cfg, state, rows, dt.datetime(2026, 11, 29, 17, tzinfo=dt.timezone.utc), all_now=True)
+    by = {r["company"]: r for r in rows}
+    assert by["Simon Fraser University"]["board"] == "website"
+    assert by["Vancity"]["board"] == "website" and state["missing_boards"]["Vancity"]["looked_up"]
+    assert (by["Copperleaf"]["board"], by["Copperleaf"]["slug"]) == ("smartrecruiters", "IFS1")
+
+
+def test_postings_from_removed_feeds_are_cleared(tmp_path):
+    from jobwatcher.store import PostingStore
+    now = dt.datetime(2026, 11, 29, 12, tzinfo=dt.timezone.utc)
+    store = PostingStore(tmp_path / "p.db")
+    store.save_board("weworkremotely:glean", "Glean", "weworkremotely",
+                     [{"key": "weworkremotely:1", "title": "Dev", "url": "u", "locations": []}], now,
+                     complete=False, first_time=False)
+    store.save_board("greenhouse:a", "A", "greenhouse",
+                     [{"key": "greenhouse:a:1", "title": "Dev", "url": "u", "locations": []}], now,
+                     complete=False, first_time=False)
+    assert store.forget_providers(jw.DROPPED_SOURCES) == 1
+    assert [r["key"] for r in store.db.execute("SELECT key FROM postings")] == ["greenhouse:a:1"]
+    store.close()
+
+
+def test_each_company_gets_a_home_page_to_look_from():
+    from jobwatcher.discovery import companies_without_boards, home_page
+    assert home_page({"domain": "acme.com"}) == "https://acme.com/"
+    assert home_page({"careers_url": "https://careers.fraserhealth.ca/jobs"}) == "https://fraserhealth.ca/"
+    assert home_page({"careers_url": "aritzia.com/en/careers"}) == "https://aritzia.com/"
+    assert home_page({"careers_url": "https://acme.wd3.myworkdayjobs.com/External"}) == ""  # a job system, not theirs
+    assert home_page({}) == ""
+    rows = [{"company": "Quiet Co", "board": "website", "careers_url": "https://quiet.co/careers", "enabled": "yes"},
+            {"company": "Read Co", "board": "greenhouse", "slug": "read", "enabled": "yes"},
+            {"company": "Off Co", "board": "auto", "enabled": "no"}]
+    state = {"companies": {"Quiet Co": {"result": "NO JOBS READ"}, "Read Co": {"result": "OK"}},
+             "missing_boards": {"Quiet Co": {"system": "Jobvite", "looked_up": "2026-11-29"}}}
+    got = companies_without_boards(rows, state)
+    assert [(m["company"], m["system"], m["home_page"]) for m in got] == [("Quiet Co", "Jobvite", "https://quiet.co/")]
+
+
+def test_the_no_board_list_works_before_any_run():
+    from jobwatcher.discovery import companies_without_boards
+    rows = [{"company": "New Co", "board": "auto"},
+            {"company": "Has Page", "board": "auto", "careers_url": "https://haspage.co/careers"}]
+    # New Co has nothing to read; Has Page's careers page gets read on the first run before it's judged
+    assert [m["company"] for m in companies_without_boards(rows, {})] == ["New Co"]
+
+
+def test_a_paused_board_keeps_its_last_result_for_the_no_board_list():
+    from jobwatcher.discovery import companies_without_boards
+    rows = [{"company": "Quiet Co", "board": "website", "careers_url": "https://quiet.co/careers", "enabled": "yes"}]
+    state = {"companies": {"Quiet Co": {"result": "RETRY", "before": "NO JOBS READ"}}}
+    assert [m["reason"] for m in companies_without_boards(rows, state)] == ["no_jobs"]
