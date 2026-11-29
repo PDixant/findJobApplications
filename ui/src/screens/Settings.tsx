@@ -18,7 +18,7 @@ const LABELS: Record<string, string> = {
   titles: "Job titles", skip_titles: "Skip titles with", must_mention: "Stack keywords", max_age_hours: "Posted within (hours)",
   region: "Regions", skip: "Skip places", enabled: "On", provider: "Search service", runs_per_day: "Searches per day",
   look_back: "Look back", sites: "Job sites", places: "Places", skip_words: "Leave out words", pages_per_query: "Pages per search",
-  monthly_query_limit: "Monthly search limit", new_companies: "New companies", career_page_lookups_per_run: "Careers page lookups per run",
+  monthly_query_limit: "Monthly search limit", new_companies: "New companies",
   new_pages_per_site_per_run: "New pages per site per run", desktop_notifications: "Desktop pop-ups",
   since_last_check_by_default: "Always list since last check", check_all_companies_every_run: "Read every company every run",
   retry_board_search_hours: "Board guessing every (hours)", check_every_minutes: "Minutes between checks (--loop)",
@@ -27,6 +27,9 @@ const LABELS: Record<string, string> = {
   model: "Claude model", times: "Run at", keep_in_tray: "Keep running after closing", score_new_matches: "Score new matches", monthly_limit: "Monthly Claude limit",
   resume_tex: "Base resume (.tex)", resume_rules: "Resume rules file", ntfy_topic: "ntfy topic", ntfy_server: "ntfy server",
   tailored_resumes_folder: "Tailored resumes folder", built_queries: "Built searches", my_queries: "Your own searches", same_titles_as_jobs: "Same titles as Which jobs",
+  remove_weak_searches: "Take out weak searches", judge_after_runs: "Runs before a search is judged",
+  career_page_lookups_per_run: "Companies with no job board to look up each run",
+  companies_added: "Tell me when a run adds companies",
   boards_per_run: "Boards per run", recheck_days: "Check again after (days)",
   years_experience: "Your years of experience", years_over_ok: "Stretch allowance (years)", too_many_years: "Jobs asking for more",
 };
@@ -45,7 +48,7 @@ const TABS: { id: TabId; label: string; sections: string[] }[] = [
 
 const id = (section: string, key: string) => `${section}.${key}`;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-type SearchPreview = { searches: { site: string | null; query: string; mine: boolean; removed?: boolean }[]; pages_per_query: number };
+type SearchPreview = { searches: { site: string | null; query: string; mine: boolean; removed?: boolean; retired?: string }[]; pages_per_query: number };
 const tidy = (q: string) => q.split(/\s+/).filter(Boolean).join(" ");
 
 export function Settings() {
@@ -188,7 +191,17 @@ export function Settings() {
                     else set("search", "skipped_queries", [...listValue(s, "skipped_queries"), q]);
                   }}
                   onRestore={(q) => set("search", "skipped_queries",
-                    q === null ? [] : listValue(s, "skipped_queries").filter((x) => tidy(x) !== q))} />
+                    q === null ? [] : listValue(s, "skipped_queries").filter((x) => tidy(x) !== q))}
+                  onBringBack={async (q) => {
+                    try {
+                      await send("search/bring-back", "POST", { query: q });
+                      await client.invalidateQueries({ queryKey: ["search-queries"] });
+                      client.invalidateQueries({ queryKey: ["discovery"] });
+                      toast("That search runs again, and gets a fresh start.", "good");
+                    } catch (e) {
+                      toast(e instanceof Error ? e.message : "That didn't save. Try again.", "bad");
+                    }
+                  }} />
               )}
             </section>
           ))}
@@ -465,18 +478,20 @@ function editYourSearch(query: string) {
  *  you edit becomes yours, and a removed built one waits under Removed searches until you bring it back. */
 const SEARCHES_PER_PAGE = 5;
 
-function SearchList({ data, unsaved, onEdit, onRemove, onRestore }: {
+function SearchList({ data, unsaved, onEdit, onRemove, onRestore, onBringBack }: {
   data: SearchPreview | undefined; unsaved: boolean;
   onEdit: (query: string, mine: boolean) => void;
   onRemove: (query: string, mine: boolean) => void;
   onRestore: (query: string | null) => void;
+  onBringBack: (query: string) => void;
 }) {
   const [page, setPage] = useState(1);
   const running = data ? data.searches.filter((q) => !q.removed) : [];
   const pages = Math.max(1, Math.ceil(running.length / SEARCHES_PER_PAGE));
   useEffect(() => { if (page > pages) setPage(pages); }, [page, pages]);  // after a removal empties the last page
   if (!data) return null;
-  const removed = data.searches.filter((q) => q.removed);
+  const removed = data.searches.filter((q) => q.removed && !q.retired);
+  const retired = data.searches.filter((q) => q.retired);
   const count = running.length;
   const at = (Math.min(page, pages) - 1) * SEARCHES_PER_PAGE;
   const shown = running.slice(at, at + SEARCHES_PER_PAGE);
@@ -528,6 +543,23 @@ function SearchList({ data, unsaved, onEdit, onRemove, onRestore }: {
             ))}
           </ol>
           {removed.length > 1 && <button type="button" className="text-button" onClick={() => onRestore(null)}>Bring all back</button>}
+        </details>
+      )}
+      {retired.length > 0 && (
+        <details className="removed-searches">
+          <summary>Taken out for not paying off ({retired.length})</summary>
+          <p className="hint">Pathfinder took these out because they stopped finding companies with jobs for you. Bringing one back runs it again right away, with a fresh start.</p>
+          <ol>
+            {retired.map((q) => (
+              <li key={q.query}>
+                <code>{q.query}</code>
+                <span className="hint retired-why">{q.retired}.</span>
+                <span className="search-actions">
+                  <button type="button" className="text-button" onClick={() => onBringBack(q.query)}>Bring back</button>
+                </span>
+              </li>
+            ))}
+          </ol>
         </details>
       )}
       <p className="hint">Removing or editing a search takes effect when you save.</p>

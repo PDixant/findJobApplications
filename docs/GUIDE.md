@@ -70,6 +70,20 @@ Every result links to a company's job board, so new companies are added and read
 > [!IMPORTANT]
 > Each search reads up to **Pages per search** result pages, so a run uses about *searches × pages* queries. 3 pages is plenty. **Monthly search limit** is a hard stop.
 
+**How each search is doing.** **Companies → Finding new companies → How each search is doing** keeps a running score for every search: how many runs it has had, the new companies it found, how many of its results were companies you already watch, and how many matches have come from the companies it found. **Results** shows every link from its latest run and what became of it: a company added, one you already watch, one an earlier search had, or a link that isn't a job board.
+
+**Searches that stop paying off are taken out.** A search gets 6 runs (**Runs before a search is judged**) to find a new company. One that finds none is taken out. One that finds companies, but none that ever has a job for you, gets twice as many runs. A search with any match from its companies stays. Taken-out searches wait under **Taken out for not paying off**, with the reason, both on Companies and in **Settings → Finding companies**. **Bring back** runs one again with a fresh start. Turn this off with **Take out weak searches**.
+
+### Companies with no job board
+
+Some companies have no job board Pathfinder knows, or a careers page that shows nothing it can read. Each run looks up some of them (**Companies with no job board to look up each run**, 50 by default):
+
+1. **The open company list first.** If the company's name is a board in the list, one request confirms it. No search is used.
+2. **Then one web search each.** A company with no careers page gets `"Company" careers jobs`, and Pathfinder takes the first job board link or the company's own careers page. A company whose careers page shows nothing readable gets a search on the job board sites. A board is only taken if it belongs to that company, so a search for "Bolt" can't attach some other company's board.
+3. **Read right away.** Whatever is found is read in the same run, and the company isn't searched for again. If a newly found careers page turns out unreadable, its board is searched for on the next run. A company where nothing is found is tried again after 60 days.
+
+**Companies → Finding new companies** lists the companies still without a readable board, and why. When a careers page is built on a system Pathfinder can't read yet (Jobvite, SuccessFactors, Taleo, Phenom and others), it's named there. **Find job boards** at the top of **Companies** looks them all up at once, up to your monthly search limit.
+
 ### Open company lists
 
 Most jobs you see on LinkedIn were posted there by the company's own job board (Greenhouse, Ashby, Lever and so on). When Pathfinder misses one, it's almost always because it isn't watching that company yet. So besides web search, Pathfinder works through a public list of about 15,000 companies' job boards ([jayraj0975/public-ats-job-feeds](https://github.com/jayraj0975/public-ats-job-feeds), checked live by its author): Greenhouse, Ashby, Lever, BambooHR and Breezy boards.
@@ -172,7 +186,7 @@ The **Pipeline** screen has a column per status: New, Applied, Interviewing, Off
 2. In Pathfinder: **Settings → Runs and alerts → Make me a private topic**.
 3. In ntfy, tap **+** and subscribe to that topic. **Send a test alert** to check.
 
-New matches arrive with the company, title, region and a link, nothing else about you.
+New matches arrive with the company, title, region and a link, nothing else about you. When a run adds companies (from search, the open company list or a board lookup), one alert lists them; you also get it as a notification on your computer. Turn that off with **Tell me when a run adds companies** under **Settings → Runs and alerts**.
 
 > [!WARNING]
 > Anyone who knows your topic name can read your alerts. Use the long random topic Pathfinder makes, keep it out of screenshots and bug reports, and make a new one (and subscribe to it) if it ever gets out.
@@ -190,7 +204,7 @@ Pathfinder has no server or account of its own: your settings, jobs, tracker, re
 | **Serper**, **Brave** or **SerpApi** (whichever key you add) | Finding new companies, within your monthly query limit, and **Find career pages** | Search phrases built from your job titles and places, or a company's name | Optional |
 | **[Hunter](https://hunter.io)** | Outreach: **Find people** and checking an address | A company's name or web address, and the email addresses being checked | Optional |
 | **Gmail** | Only when you press **Gmail draft** | That email and its attached resume, saved to your own Drafts folder | Optional |
-| **[ntfy](https://ntfy.sh)** | When a run finds new matches, if you set a topic | Each new match's company, title, region and link | Optional |
+| **[ntfy](https://ntfy.sh)** | When a run finds new matches or adds companies, if you set a topic | Each new match's company, title, region and link; the names of added companies | Optional |
 | **Yahoo Finance** (through `yfinance`) | **Refresh signals**, about once a week | The stock tickers in your company list | Optional extra |
 | **GitHub** | A few times a day, when you update, and once a week for the open company list | A request for the newest version or the list. Nothing about you. | Built in |
 
@@ -230,7 +244,7 @@ After installing, `pathfinder` works in any terminal. `jobwatcher`, the app's fi
 | `pathfinder run --search` | Search for new companies now (`--look-back week` to look further back) |
 | `pathfinder run --add <link>` | Watch a company from any job link |
 | `pathfinder run --import list.xlsx` | Add the companies in a spreadsheet |
-| `pathfinder run --find-career-pages` | Look up careers pages for companies with no board |
+| `pathfinder run --find-career-pages` | Find job boards for every company with none (the open list, then a search each) |
 | `pathfinder run --show-config` | Explain your settings in plain words |
 | `pathfinder outreach` | Prepare recruiter emails from the terminal |
 | `pathfinder folder` | Open the folder with your settings and data |

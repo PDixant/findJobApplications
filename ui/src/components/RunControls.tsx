@@ -9,7 +9,7 @@ import { checkBeforeRun } from "./Update";
 export const PHASES: Record<string, string> = {
   starting: "Starting",
   search: "Searching the web for new companies",
-  career_pages: "Looking up careers pages",
+  career_pages: "Finding job boards for companies with none",
   explore: "Checking companies from the open list",
   metrics: "Updating company signals",
   boards: "Reading job boards",
@@ -23,7 +23,7 @@ export const PHASES: Record<string, string> = {
 /** What each step is called while it happens and once it's done. */
 const STEP: Record<string, { doing: string; done: string }> = {
   search: { doing: "Searching the web for new companies", done: "Searched the web for new companies" },
-  career_pages: { doing: "Looking up careers pages", done: "Looked up careers pages" },
+  career_pages: { doing: "Finding job boards for companies with none", done: "Looked for job boards" },
   explore: { doing: "Checking companies from the open list", done: "Checked companies from the open list" },
   metrics: { doing: "Updating company signals", done: "Updated company signals" },
   boards: { doing: "Reading job boards", done: "Checked the job boards" },

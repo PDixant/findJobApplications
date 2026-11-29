@@ -43,4 +43,20 @@ def new_matches(cfg, matches):
     return send(cfg, f"{len(matches)} new job match{'' if len(matches) == 1 else 'es'}", "\n".join(lines) + more, first_url)
 
 
-__all__ = ["send", "new_matches", "suggest_topic"]
+def companies_added(cfg, added):
+    """added: [(company, how)] from one run."""
+    if not added:
+        return False
+    title, lines = companies_message(added)
+    return send(cfg, title, lines)
+
+
+def companies_message(added):
+    """(title, text) for a run's added companies, grouped by how they were found."""
+    names = [c for c, _ in added]
+    title = f"{len(names)} compan{'y' if len(names) == 1 else 'ies'} added to Pathfinder"
+    text = ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+    return title, text
+
+
+__all__ = ["send", "new_matches", "suggest_topic", "companies_added", "companies_message"]

@@ -132,6 +132,7 @@ def merge_found_boards(state, rows, found, today, mode="watch", region="Found by
             r["notes"] = _append_note(r.get("notes"), f"{provider.title()} board found by {how} {today}")
             state.get("companies", {}).pop(r["company"], None)  # forget an old NOT FOUND
             updated.append(r)
+            emit("company_added", company=r["company"], board=provider, how=how, new=False)
             continue
         if norm_name(name) in names_taken:
             name = f"{name} ({provider.title()})"
@@ -141,6 +142,7 @@ def merge_found_boards(state, rows, found, today, mode="watch", region="Found by
         row["notes"] = row["notes"][:200]
         rows.append(row)
         added.append(row)
+        emit("company_added", company=name, board=provider, how=how, new=True)
         by_board[k] = row
         by_name[norm_name(name)] = row
         names_taken.add(norm_name(name))
@@ -175,6 +177,8 @@ def search_due(cfg, state, now):
 
 
 HISTORY_KEPT = 90  # search runs remembered, for the Finding companies chart
+RESULTS_KEPT = 5   # of those, the latest few keep every result link, to show what each search found
+RESULTS_PER_SEARCH = 50
 
 
 def _skipped(state, now, reason):
@@ -199,7 +203,8 @@ def run_search(cfg, state, rows, now, look_back=None):
         return False
     look_back = look_back or s["look_back"]
     found, queries, failed = {}, 0, None
-    searches = search_queries(cfg)
+    retired = state.setdefault("search", {}).get("retired") or {}
+    searches = search_queries(cfg, retired=retired)
     if not searches:
         log.info("Web search skipped: no searches to run (pick a job site under [search], or add my_queries).")
         _skipped(state, now, "no_searches")
@@ -207,7 +212,8 @@ def run_search(cfg, state, rows, now, look_back=None):
     per_search = []  # what each search turned up: its queries, and the boards it saw first
     for search in searches:
         query = search["query"]
-        mine = {"query": query, "mine": bool(search.get("mine")), "queries": 0, "boards": 0, "first": []}
+        mine = {"query": query, "mine": bool(search.get("mine")), "queries": 0, "boards": 0, "first": [],
+                "results": []}
         per_search.append(mine)
         for page in range(1, int(s["pages_per_query"]) + 1):
             if queries >= left or failed:
@@ -221,11 +227,18 @@ def run_search(cfg, state, rows, now, look_back=None):
             mine["queries"] += 1
             for link, title in results:
                 b = board_from_url(link)
+                hit = {"url": link, "title": (title or "")[:140], "board": board_key(*b) if b else ""}
                 if b:
                     mine["boards"] += 1
                     if board_key(*b) not in found:
                         found[board_key(*b)] = (b[0], b[1], title, link)
                         mine["first"].append(board_key(*b))
+                    else:
+                        hit["outcome"] = "repeat"  # an earlier search in this run already had it
+                else:
+                    hit["outcome"] = "not_board"
+                if len(mine["results"]) < RESULTS_PER_SEARCH:
+                    mine["results"].append(hit)
             if len(results) < SEARCH_PAGE_SIZE[provider]:
                 break
     used[month] = used.get(month, 0) + queries
@@ -246,17 +259,103 @@ def run_search(cfg, state, rows, now, look_back=None):
     for r in updated:
         log.info("  BOARD  %s now uses %s: %s", r["company"], r["board"], r["slug"])
     if queries or failed:
-        new_keys = {board_key(r["board"], r["slug"]) for r in added + updated}
+        new_names = {board_key(r["board"], r["slug"]): r["company"] for r in added + updated}
+        for p in per_search:
+            for hit in p["results"]:
+                if "outcome" not in hit:
+                    hit["outcome"] = "added" if hit["board"] in new_names else "watched"
+                if hit["board"] in new_names:
+                    hit["company"] = new_names[hit["board"]]
         history = state["search"].setdefault("history", [])
         history.append({
             "at": now.isoformat(), "provider": provider, "look_back": look_back, "queries": queries,
             "boards": len(found), "added": len(added), "updated": len(updated), "failed": failed or "",
             "searches": [{"query": p["query"], "mine": p["mine"], "queries": p["queries"], "boards": p["boards"],
-                          "added": sum(1 for k in p["first"] if k in new_keys)} for p in per_search],
+                          "added": sum(1 for k in p["first"] if k in new_names), "results": p["results"]}
+                         for p in per_search],
         })
         del history[:-HISTORY_KEPT]
+        for old in history[:-RESULTS_KEPT]:
+            for p in old.get("searches", []):
+                p.pop("results", None)
+        if not failed:  # a search cut short by an error isn't judged on that run
+            score_searches(state, per_search, new_names, now)
+            retire_weak_searches(cfg, state, now)
         state["search"].pop("last_skip", None)
     return bool(added or updated)
+
+
+def score_searches(state, per_search, new_names, now):
+    """Keep a running record per search: runs, result links, job boards, new companies, boards
+    you already watch (overlap), and the companies it found, so its matches can be counted."""
+    scores = state["search"].setdefault("scores", {})
+    for p in per_search:
+        if not p["queries"]:
+            continue  # didn't get to run (monthly limit)
+        s = scores.setdefault(p["query"], {"runs": 0, "results": 0, "boards": 0, "new": 0, "overlap": 0,
+                                           "recent": [], "companies": [], "first_run": now.isoformat()})
+        outcomes = Counter(h["outcome"] for h in p["results"])
+        new = [h["company"] for h in p["results"] if h["outcome"] == "added" and h.get("company")]
+        s["runs"] += 1
+        s["results"] += len(p["results"])
+        s["boards"] += p["boards"]
+        s["new"] += len(new)
+        s["overlap"] += outcomes["watched"] + outcomes["repeat"]
+        s["recent"] = (s.get("recent") or [])[-23:] + [len(new)]
+        s["companies"] = list(dict.fromkeys((s.get("companies") or []) + new))[-200:]
+        s["last_run"] = now.isoformat()
+
+
+def search_matches(state, score):
+    """Matches in your tracker from companies a search found."""
+    names = {norm_name(c) for c in score.get("companies") or []}
+    return sum(1 for j in state.get("jobs", {}).values() if norm_name(j.get("company", "")) in names) if names else 0
+
+
+def weak_reason(cfg, state, score):
+    """Why a search should come out, or None. A search gets judge_after_runs runs to find new
+    companies; one whose companies never had a job for you gets twice that before it goes."""
+    n = max(2, int(cfg["search"].get("judge_after_runs", 6)))
+    runs = score.get("runs", 0)
+    if runs < n:
+        return None
+    matches = search_matches(state, score)
+    if matches:
+        return None
+    if not score.get("companies"):
+        share = score["overlap"] / score["results"] if score.get("results") else 0
+        return (f"No new companies in {runs} runs"
+                + (f": {round(share * 100)}% of its results were companies you already watch" if share >= 0.5 else ""))
+    if runs >= 2 * n:
+        found = len(score["companies"])
+        return (f"The {found} compan{'y' if found == 1 else 'ies'} it found haven't had a job for you "
+                f"in {runs} runs")
+    return None
+
+
+def retire_weak_searches(cfg, state, now):
+    """Take out searches that stopped paying off (remove_weak_searches). They wait under Removed
+    searches in Settings with the reason, and come back with Bring back."""
+    if not cfg["search"].get("remove_weak_searches", True):
+        return []
+    retired = state["search"].setdefault("retired", {})
+    gone = []
+    for query, score in (state["search"].get("scores") or {}).items():
+        if query in retired:
+            continue
+        reason = weak_reason(cfg, state, score)
+        if reason:
+            retired[query] = {"at": now.isoformat(), "reason": reason}
+            gone.append(query)
+            log.info("  REMOVED SEARCH  %s (%s)", query, reason)
+    return gone
+
+
+def bring_back_search(state, query):
+    """Undo a removal: the search runs again and is judged afresh."""
+    st = state.setdefault("search", {})
+    st.setdefault("retired", {}).pop(query, None)
+    st.setdefault("scores", {}).pop(query, None)
 
 
 def looks_like_company_site(link, company):
@@ -270,71 +369,177 @@ def looks_like_company_site(link, company):
     return norm_name(company) in squashed or any(w in squashed for w in words)
 
 
-def find_career_pages(cfg, state, rows, now):
-    """For companies with no job board found and no careers_url, search '"Company" careers'
-    and record the careers page (or the job board it points to). Companies whose careers page
-    has nothing readable (it loads jobs with JavaScript) get a search for their job board
-    instead. Returns True if rows changed."""
-    provider, key = _search_key(cfg)
+# Job systems a careers page can be built on that Pathfinder can't read (yet). Naming the system
+# tells you why a company has no jobs, and which ones are worth checking by hand.
+OTHER_SYSTEMS = [("Jobvite", "jobvite.com"), ("iCIMS", "icims.com"), ("SAP SuccessFactors", "successfactors"),
+                 ("SAP SuccessFactors", "jobs.sap.com"), ("Taleo", "taleo.net"), ("Phenom", "phenompeople"),
+                 ("Phenom", "phenom.com"), ("ADP", "adp.com"), ("Paylocity", "paylocity.com"),
+                 ("UKG", "ultipro.com"), ("UKG", "ukg.com"), ("Avature", "avature.net"),
+                 ("Dayforce", "dayforcehcm.com"), ("JazzHR", "applytojob.com"), ("Teamtailor", "teamtailor.com"),
+                 ("Personio", "personio."), ("Recruitee", "recruitee.com"), ("Pinpoint", "pinpointhq.com"),
+                 ("Comeet", "comeet."), ("Freshteam", "freshteam.com"), ("Zoho Recruit", "zohorecruit"),
+                 ("Bullhorn", "bullhorn"), ("Jibe", "jibeapply.com"), ("Cornerstone", "csod.com"),
+                 ("Paycom", "paycomonline"), ("BambooHR", "bamboohr.com"), ("Dover", "app.dover.com"),
+                 ("Welcome to the Jungle", "welcometothejungle"), ("Notion page", "notion.site")]
+NAME_ENDINGS = re.compile(r"\b(inc|ltd|llc|corp|corporation|co|company|technologies|technology|labs|hq|group|"
+                          r"software|systems|canada|global)\.?$", re.I)
+
+
+def system_on_page(url, html):
+    """The job system a careers page uses, by name, when it's one Pathfinder can't read."""
+    hay = f"{url} {(html or '')[:400000]}".lower()
+    return next((name for name, mark in OTHER_SYSTEMS if mark in hay), None)
+
+
+def board_fits_company(provider, slug, title, company):
+    """True when a job board found by search plausibly belongs to this company, so a search for
+    "Acme" can't attach some other company's board."""
+    name, s, t = norm_name(company), norm_name(slug), norm_name(title or "")
+    short = norm_name(NAME_ENDINGS.sub("", company.strip()))
+    return bool(name) and (name in s or (short and len(short) >= 4 and short in s)
+                           or (len(s) >= 4 and s in name) or name in t or (short and len(short) >= 4 and short in t))
+
+
+def _missing(row, state):
+    """Why a company needs a board looked up, or None."""
+    board = (row.get("board") or "auto").lower()
+    result = state["companies"].get(row["company"], {}).get("result")
+    if board in MANUAL_BOARDS or row.get("region") == "From config file" or not is_enabled(row):
+        return None
+    if result == "NO JOBS READ":
+        return "no_jobs"  # a careers page that shows nothing Pathfinder can read
+    if board in ("auto", "") or row.get("status") == "not_found" or result == "NOT FOUND":
+        return "no_page" if not row.get("careers_url") else "no_jobs"
+    return None
+
+
+def boards_from_open_list(state, rows, now, todo, limit=100):
+    """Companies whose name is a board in the open company list: checked with one request each,
+    no search needed. Returns the rows given a board."""
+    try:
+        from .openlists import load_list
+        listed = load_list(state, now)
+    except Exception as exc:
+        log.debug("Open company list not available: %s", exc)
+        return []
+    by_name = {}
+    for provider, slug in listed:
+        by_name.setdefault(norm_name(slug), []).append((provider, slug))
+    watched = {board_key(r.get("board"), r.get("slug")) for r in rows if r.get("slug")}
+    checked = state.setdefault("open_list_checked", {})
+    found = []
+    for r in todo:
+        if len(found) >= limit:
+            break
+        last = parse_date(checked.get(r["company"]))
+        if last and now - last < dt.timedelta(days=60):
+            continue
+        checked[r["company"]] = now.astimezone().date().isoformat()
+        names = {norm_name(r["company"]), norm_name(NAME_ENDINGS.sub("", r["company"].strip()))} - {""}
+        for provider, slug in [b for n in names for b in by_name.get(n, [])]:
+            if board_key(provider, slug) in watched:
+                continue
+            try:
+                res = FETCHERS[provider](slug, None, False)
+            except RateLimited:
+                return found
+            except Exception:
+                res = None
+            if res is not None:
+                r.update(board=provider, slug=res["slug"], status="", verified="")
+                r["notes"] = _append_note(r.get("notes"), f"{provider.title()} board found in the open company list "
+                                                         f"{now.astimezone().date().isoformat()}")
+                state["companies"].pop(r["company"], None)
+                state.setdefault("missing_boards", {}).pop(r["company"], None)
+                emit("company_added", company=r["company"], board=provider, how="open company list", new=False)
+                log.info("  BOARD  %s: %s %s (open company list)", r["company"], provider, res["slug"])
+                found.append(r)
+                break
+    return found
+
+
+def find_career_pages(cfg, state, rows, now, all_now=False):
+    """Find a job board or careers page for companies that have none, so their jobs get read:
+    1. the open company list, by name (no search needed);
+    2. a web search: for a company with no careers page, '"Company" careers jobs', taking the
+       first job board link or the company's own careers page; for a company whose careers page
+       shows nothing readable, '"Company"' on the job board sites, taking a board that belongs to it.
+    A company that gets a board or page leaves the queue for good, and its jobs are read in this
+    same run. One that gets nothing is tried again after 60 days. all_now looks up every company
+    left (up to the month's search limit) instead of career_page_lookups_per_run.
+    Returns True if rows changed."""
+    tried = state.setdefault("career_page_lookups", {})
+    missing = state.setdefault("missing_boards", {})
+    today = now.astimezone().date().isoformat()
+    waiting = []
+    for r in rows:
+        why = _missing(r, state)
+        if not why:
+            missing.pop(r["company"], None)
+            continue
+        missing.setdefault(r["company"], {})["reason"] = why
+        waiting.append(r)
+    changed = bool(cfg["explore"].get("enabled") and boards_from_open_list(state, rows, now, waiting))
+    waiting = [r for r in waiting if _missing(r, state)]
+
+    provider = cfg["search"]["provider"]
+    key = os.environ.get(SEARCH_KEYS[provider], "").strip()
     if not key:
-        return False
+        return changed
     limit = int(cfg["search"]["career_page_lookups_per_run"])
     left, month, used = _queries_left(cfg, state, now)
-    tried = state.setdefault("career_page_lookups", {})
-    today = now.astimezone().date().isoformat()
-    todo = []
-    for r in rows:
-        board = (r.get("board") or "auto").lower()
-        unresolved = (board in ("auto", "") or r.get("status") == "not_found"
-                      or state["companies"].get(r["company"], {}).get("result") == "NOT FOUND")
-        last = parse_date(tried.get(r["company"]))
-        unreadable = state["companies"].get(r["company"], {}).get("result") == "NO JOBS READ"
-        if (is_enabled(r) and ((unresolved and not r.get("careers_url")) or unreadable)
-                and board not in MANUAL_BOARDS and r.get("region") != "From config file"
-                and not (last and now - last < dt.timedelta(days=60))):
-            todo.append(r)
-    todo = todo[:max(0, min(limit, left))]
+    todo = [r for r in waiting
+            if not ((last := parse_date(tried.get(r["company"]))) and now - last < dt.timedelta(days=60))]
+    todo = todo[:max(0, left if all_now else min(limit, left))]
     if not todo:
-        log.info("Career page lookup: nothing to look up (or this month's query limit is used up).")
-        return False
-    log.info("Looking up careers pages for %d companies with no job board found...", len(todo))
-    changed, queries = False, 0
+        log.info("Board lookup: nothing to look up (or this month's search limit is used up).")
+        return changed
+    log.info("Looking up job boards and careers pages for %d companies...", len(todo))
+    board_sites = " OR ".join(f"site:{h}" for h in SEARCH_SITES.values())
+    queries = 0
     for r in todo:
+        if CANCEL.is_set():
+            break
         board_only = bool(r.get("careers_url"))  # it has a careers page; look for its job board
-        hint = (r.get("ats") or "").strip().lower()
-        if board_only and hint in SEARCH_SITES:
-            query = f'site:{SEARCH_SITES[hint]} "{r["company"]}"'
-        elif board_only:
-            query = f'"{r["company"]}" jobs (greenhouse OR lever OR ashby OR workday OR smartrecruiters)'
-        else:
-            query = f'"{r["company"]}" careers jobs'
+        query = f'"{r["company"]}" ({board_sites})' if board_only else f'"{r["company"]}" careers jobs'
         try:
             results = search_page(provider, key, query, 1, "any", cfg["search"].get("country", ""))
         except SearchError as exc:
-            log.warning("Career page lookup stopped: %s.", exc)
+            log.warning("Board lookup stopped: %s.", exc)
             break
         queries += 1
         tried[r["company"]] = today
+        info = missing.setdefault(r["company"], {})
+        info["looked_up"] = today
         hit = None
-        for link, title in results[:5]:
+        for link, title in results[:8]:
             b = board_from_url(link)
-            if b:
+            if b and board_fits_company(b[0], b[1], title, r["company"]):
                 hit = ("board", b, link)
                 break
-            if not board_only and looks_like_company_site(link, r["company"]):
+            if not b and not board_only and looks_like_company_site(link, r["company"]):
                 hit = ("site", None, link)
                 break
         if hit is None:
-            log.info("  NONE   %s: no confident match", r["company"])
+            if board_only and r.get("careers_url"):
+                page = get_page(r["careers_url"]) if robots_allow(r["careers_url"]) else None
+                system = system_on_page(*(page or (r["careers_url"], "")))
+                if system:
+                    info["system"] = system
+            log.info("  NONE   %s: no confident match%s", r["company"],
+                     f" (its careers page uses {info['system']})" if info.get("system") else "")
             continue
         if hit[0] == "board":
             r.update(board=hit[1][0], slug=hit[1][1], status="", verified="")
             log.info("  BOARD  %s: %s %s", r["company"], hit[1][0], hit[1][1])
+            emit("company_added", company=r["company"], board=hit[1][0], how="board lookup", new=False)
         else:
             r.update(careers_url=clean_url(hit[2]), board="website", slug="", status="", verified="")
             log.info("  PAGE   %s: %s", r["company"], r["careers_url"])
-        r["notes"] = _append_note(r.get("notes"), f"careers page found by search {today}")
+            tried.pop(r["company"], None)  # if the page turns out unreadable, its board is searched for next run
+        r["notes"] = _append_note(r.get("notes"), f"{'job board' if hit[0] == 'board' else 'careers page'} found by search {today}")
         state["companies"].pop(r["company"], None)
+        missing.pop(r["company"], None)
         changed = True
     used[month] = used.get(month, 0) + queries
     return changed

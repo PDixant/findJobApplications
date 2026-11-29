@@ -50,7 +50,7 @@ DEFAULTS = {
         "pages_per_query": 3, "monthly_query_limit": 1000, "new_companies": "watch",
         "country": "", "career_page_lookups_per_run": 50,
         "same_titles_as_jobs": True, "built_queries": True, "my_queries": [], "skipped_queries": [],
-        "sites_per_search": 2,
+        "sites_per_search": 2, "remove_weak_searches": True, "judge_after_runs": 6,
     },
     # 3b. Companies from open lists of job boards
     "explore": {"enabled": True, "boards_per_run": 1000, "recheck_days": 60},
@@ -77,7 +77,7 @@ DEFAULTS = {
     "ai": {"score_new_matches": True, "monthly_limit": 300, "model": "claude-sonnet-5-5",
            "resume_tex": "resume.tex", "resume_rules": "resume_rules.md"},
     # 10. Phone alerts for new matches (ntfy.sh)
-    "alerts": {"ntfy_server": "https://ntfy.sh"},
+    "alerts": {"ntfy_server": "https://ntfy.sh", "companies_added": True},
     # 6. Advanced
     "postings_db": "postings.db",
     "all_postings_csv": "all_postings.csv",
@@ -807,29 +807,36 @@ def built_searches(hosts, titles, places, skip_words, sites_per_search=2):
     return [build_query(sg, tg, places, skip) for sg, tg in best]
 
 
-def search_queries(cfg, include_removed=False):
+def search_queries(cfg, include_removed=False, retired=None):
     """Every search a web search sends, in order: the ones built from your sites, titles, places
     and skip words (unless built_queries is off), then your own, exactly as written. A built search
     you removed (skipped_queries) is left out; with include_removed it is listed with removed=True, so
     Settings can offer it back. A removed search stays off while its wording matches exactly: change
-    your titles, places or sites and the new searches built from them run."""
+    your titles, places or sites and the new searches built from them run. Searches Pathfinder
+    removed for finding nothing useful (retired, from the run state) are treated the same way,
+    with the reason attached."""
     s = cfg["search"]
+    retired = retired or {}
     skipped = {" ".join(str(q).split()) for q in s.get("skipped_queries") or []}
     out = []
     if s.get("built_queries", True):
         hosts = [SEARCH_SITES[str(site).lower()] for site in s["sites"] if str(site).lower() in SEARCH_SITES]
         for q in built_searches(hosts, search_titles(cfg), s["places"], s["skip_words"],
                                 s.get("sites_per_search", 2)):
-            removed = q in skipped
+            removed = q in skipped or q in retired
             if include_removed or not removed:
                 sites = [name for name, host in SEARCH_SITES.items() if f"site:{host}" in q]
-                out.append({"site": ",".join(sites), "query": q, "mine": False, "removed": removed})
+                out.append({"site": ",".join(sites), "query": q, "mine": False, "removed": removed,
+                            **({"retired": retired[q].get("reason", "")} if q in retired and q not in skipped else {})})
     seen = {q["query"] for q in out}
     for q in s.get("my_queries") or []:
         q = " ".join(str(q).split())
         if q and q not in seen:
             seen.add(q)
-            out.append({"site": None, "query": q, "mine": True, "removed": False})
+            if q in retired and not include_removed:
+                continue
+            out.append({"site": None, "query": q, "mine": True, "removed": q in retired,
+                        **({"retired": retired[q].get("reason", "")} if q in retired else {})})
     return out
 
 

@@ -1,7 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
-import { api } from "../api";
-import { useTip } from "../components/bits";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, send } from "../api";
+import { External, useTip } from "../components/bits";
 import { n, when } from "../format";
+import { toast } from "../live";
 import { go } from "../router";
 
 // Finding companies: how many new companies web search turned up each day, and what every search
@@ -10,12 +12,23 @@ import { go } from "../router";
 
 type Day = { day: string; added: number; boards: number; queries: number; runs: number };
 type Search = { query: string; mine: boolean; queries: number; boards: number; added: number };
+type Hit = { url: string; title: string; board: string; outcome: "added" | "watched" | "repeat" | "not_board"; company?: string };
+type Scored = {
+  query: string; retired: string | null; retired_at: string | null; runs: number; results: number; boards: number;
+  new: number; overlap: number; matches: number; companies: string[]; last: { at: string; results: Hit[] } | null;
+};
+type Missing = { company: string; reason: "no_page" | "no_jobs"; system?: string; looked_up?: string };
 type Discovery = {
   days: Day[];
   last: { at: string; provider: string; queries: number; boards: number; added: number; failed: string; searches: Search[] } | null;
   last_skip: { at: string; reason: "no_key" | "limit" | "no_searches" } | null;
   enabled: boolean; used: number; limit: number;
   explore?: { enabled: boolean; per_run: number; checked: number; total: number; kept: number; last_run: string | null };
+  searches?: Scored[]; judge_after?: number; remove_weak?: boolean; missing?: Missing[];
+};
+
+const OUTCOME: Record<Hit["outcome"], string> = {
+  added: "Added", watched: "Already watched", repeat: "In an earlier search", not_board: "Not a job board",
 };
 
 const SKIP: Record<string, string> = {
@@ -74,33 +87,154 @@ export function FindingCompanies() {
         </table>
         {tip.node}
       </figure>
-      {last && last.searches?.length > 0 && (
-        <details className="finding-last">
-          <summary>What each search found on {when(last.at)}</summary>
-          {last.failed && <p className="hint">Stopped early: {last.failed}</p>}
-          <div className="table-wrap">
-          <table className="data compact">
-            <thead><tr><th>Search</th><th className="num-col">Queries used</th><th className="num-col">Job boards</th><th className="num-col">New companies</th></tr></thead>
-            <tbody>
-              {last.searches.map((s, i) => {
-                const q = shortQuery(s.query);
-                return (
-                  <tr key={i} className={s.queries && !s.boards ? "is-empty" : undefined}>
-                    <td title={s.query}><span className="finding-sites">{s.mine ? "Yours" : q.sites}</span> {q.rest}</td>
-                    <td className="num-col">{n(s.queries)}</td>
-                    <td className="num-col">{n(s.boards)}</td>
-                    <td className="num-col">{n(s.added)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          </div>
-          <p className="hint">A search that keeps finding no job boards is worth removing or rewording in Settings, Finding companies.</p>
-        </details>
-      )}
+      {last?.failed && <p className="hint">The last search stopped early: {last.failed}</p>}
+      <SearchScores data={d.data} />
       <OtherSources data={d.data} inside />
+      <MissingBoards data={d.data} />
     </section>
+  );
+}
+
+/** How each search is doing over all its runs, what it found last time, and the ones Pathfinder took out. */
+function SearchScores({ data }: { data: Discovery }) {
+  const client = useQueryClient();
+  const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const all = data.searches ?? [];
+  const running = all.filter((s) => !s.retired);
+  const retired = all.filter((s) => s.retired);
+  if (!all.length) return null;
+  const judge = data.judge_after ?? 6;
+
+  async function bringBack(query: string) {
+    setBusy(query);
+    try {
+      await send("search/bring-back", "POST", { query });
+      await client.invalidateQueries({ queryKey: ["discovery"] });
+      client.invalidateQueries({ queryKey: ["search-queries"] });
+      toast("That search runs again, and gets a fresh start.", "good");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "That didn't save. Try again.", "bad");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <details className="finding-last">
+      <summary>How each search is doing ({n(running.length)} running{retired.length ? `, ${n(retired.length)} taken out` : ""})</summary>
+      <p className="hint">
+        Totals over every run. <strong>Already watched</strong> counts results that were companies you watch, or that an earlier search had.{" "}
+        {data.remove_weak
+          ? `A search with no new companies in ${judge} runs, or whose companies haven't had a job for you in ${judge * 2}, is taken out. You can bring it back below.`
+          : "Searches aren't taken out automatically (Settings, Finding companies)."}
+      </p>
+      <div className="table-wrap">
+        <table className="data compact search-scores">
+          <thead><tr><th>Search</th><th className="num-col">Runs</th><th className="num-col">New companies</th>
+            <th className="num-col">Already watched</th><th className="num-col">Matches</th><th><span className="sr-only">Results</span></th></tr></thead>
+          <tbody>
+            {running.map((s) => {
+              const q = shortQuery(s.query);
+              const share = s.results ? Math.round((s.overlap / s.results) * 100) : 0;
+              return (
+                <ScoreRow key={s.query} s={s} open={open === s.query} onToggle={() => setOpen(open === s.query ? null : s.query)}>
+                  <td title={s.query}><span className="finding-sites">{q.sites || "Yours"}</span> {q.rest}</td>
+                  <td className="num-col">{n(s.runs)}</td>
+                  <td className="num-col">{n(s.new)}</td>
+                  <td className="num-col">{s.results ? `${share}%` : "–"}</td>
+                  <td className="num-col">{n(s.matches)}</td>
+                </ScoreRow>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {retired.length > 0 && (
+        <div className="retired-searches">
+          <h3>Taken out for not paying off</h3>
+          <ul>
+            {retired.map((s) => (
+              <li key={s.query}>
+                <code>{s.query}</code>
+                <span className="hint">{s.retired}{s.retired_at ? ` (${when(s.retired_at)})` : ""}.</span>
+                <button type="button" className="text-button" disabled={busy === s.query} onClick={() => bringBack(s.query)}>Bring back</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </details>
+  );
+}
+
+function ScoreRow({ s, open, onToggle, children }: { s: Scored; open: boolean; onToggle: () => void; children: React.ReactNode }) {
+  const hits = s.last?.results ?? [];
+  return (
+    <>
+      <tr className={s.runs && !s.new ? "is-empty" : undefined}>
+        {children}
+        <td>
+          {hits.length > 0 && (
+            <button type="button" className="text-button" aria-expanded={open} onClick={onToggle}>
+              {open ? "Hide results" : "Results"}
+            </button>
+          )}
+        </td>
+      </tr>
+      {open && (
+        <tr className="search-results-row">
+          <td colSpan={6}>
+            <p className="hint">{hits.length} results on {when(s.last!.at)}{s.companies.length ? `. Companies it found: ${s.companies.join(", ")}` : ""}.</p>
+            <ol className="search-results">
+              {hits.map((h, i) => (
+                <li key={i} className={`outcome-${h.outcome}`}>
+                  <External href={h.url}>{h.title || h.url}</External>
+                  <span className="search-outcome">{h.outcome === "added" && h.company ? `Added ${h.company}` : OUTCOME[h.outcome]}</span>
+                </li>
+              ))}
+            </ol>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+const MISSING_WHY: Record<Missing["reason"], string> = {
+  no_page: "No job board or careers page found yet",
+  no_jobs: "Its careers page shows nothing Pathfinder can read",
+};
+
+/** Companies Pathfinder still can't read jobs from, and why. */
+function MissingBoards({ data }: { data: Discovery }) {
+  const list = data.missing ?? [];
+  if (!list.length) return null;
+  const systems = list.filter((m) => m.system).length;
+  return (
+    <details className="finding-other finding-missing">
+      <summary>{plural(list.length, "company", "companies")} still with no job board Pathfinder can read</summary>
+      <p className="hint">
+        Each run looks some of these up: the open company list first, then one web search each. A company that gets a board
+        or a readable careers page leaves this list, and its jobs are read in the same run. <strong>Find job boards</strong> at
+        the top of this page looks them all up now.{systems ? ` ${plural(systems, "careers page")} ${systems === 1 ? "uses" : "use"} a job system Pathfinder can't read yet.` : ""}
+      </p>
+      <div className="table-wrap">
+        <table className="data compact">
+          <thead><tr><th>Company</th><th>Why</th><th>Job system</th><th>Looked up</th></tr></thead>
+          <tbody>
+            {list.map((m) => (
+              <tr key={m.company}>
+                <td>{m.company}</td>
+                <td>{MISSING_WHY[m.reason]}</td>
+                <td>{m.system ?? ""}</td>
+                <td>{m.looked_up ? day(m.looked_up) : "Not yet"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
   );
 }
 

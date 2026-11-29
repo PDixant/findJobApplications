@@ -1191,7 +1191,27 @@ code { font-family: var(--font-mono); font-size: 0.85em; }
 .finding-last td:first-child { white-space: normal; font-size: 13px; line-height: 18px; color: var(--text-secondary); }
 .finding-sites { font-weight: 500; color: var(--text); margin-right: var(--s2); }
 .finding-last tr.is-empty td { color: var(--text-tertiary); }
-.finding-last th:not(:first-child) { width: 120px; }
+.search-scores td:last-child { text-align: right; white-space: nowrap; }
+.search-scores td:first-child { min-width: 240px; }
+.search-scores th:not(:first-child) { width: 96px; }
+.search-scores tr.search-results-row td { background: var(--surface-sunken, transparent); white-space: normal; text-align: left; }
+.search-results { margin: var(--s3) 0 var(--s2); padding-left: var(--s6); display: grid; gap: var(--s2);
+  font-size: 13px; line-height: 18px; }
+.search-results li { display: flex; justify-content: space-between; gap: var(--s4); }
+.search-results li a { overflow-wrap: anywhere; }
+.search-outcome { flex: none; color: var(--text-secondary); }
+.search-results .outcome-added .search-outcome { color: var(--text); font-weight: 500; }
+.search-results .outcome-not_board, .search-results .outcome-not_board a { color: var(--text-tertiary); }
+.retired-searches { margin-top: var(--s5); }
+.retired-searches h3 { font: 500 14px/20px var(--font-sans); margin: 0 0 var(--s3); }
+.retired-searches ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); }
+.retired-searches li { display: grid; grid-template-columns: 1fr auto; gap: var(--s1) var(--s4); font-size: 13px; }
+.retired-searches li code { grid-column: 1; overflow-wrap: anywhere; }
+.retired-searches li .hint { grid-column: 1; margin: 0; }
+.retired-searches li button { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.retired-why { display: block; margin: var(--s1) 0 0; }
+.finding-missing summary { cursor: pointer; font: 500 14px/20px var(--font-sans); }
+.finding-missing table { margin-top: var(--s3); }
 .finding-other { margin-top: var(--s6); padding-top: var(--s5); border-top: 1px solid var(--line); }
 .finding-other h3 { font: 500 14px/20px var(--font-sans); margin: 0 0 var(--s3); }
 .dash-companies { margin-top: var(--s8); }
@@ -1203,7 +1223,7 @@ code { font-family: var(--font-mono); font-size: 0.85em; }
 /* Pipeline: a card whose follow-up is due */
 .pcard-due { justify-self: start; padding: 2px 8px; border-radius: var(--r-xs); background: color-mix(in srgb, var(--caution) 18%, transparent); color: var(--caution-text); font: 500 12px/18px var(--font-sans); }
 @media (max-width: 760px) {
-  .finding-last table { min-width: 520px; }
+  .finding-last table.search-scores { min-width: 760px; }
   .finding-head { flex-direction: column; }
 }
 /* Jobs: nominations (jobs that missed being a match by one check) */

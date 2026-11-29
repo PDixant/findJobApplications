@@ -104,6 +104,14 @@ def notify(count, sample):
         pass
 
 
+def notify_text(title, message):
+    try:
+        from plyer import notification  # optional: pip install plyer
+        notification.notify(title=f"Pathfinder: {title}", message=message[:250], timeout=10)
+    except Exception:
+        pass
+
+
 def check_window(cfg, state, now, since_check, hours):
     """Start of the look-back window for a since-last-check run, or None for a normal run."""
     if not since_check:
@@ -250,7 +258,7 @@ def fetch_all(cfg, state, store, rows, rules, now, max_age, window_start, verify
 
 RUN_LABELS = {"full": "Checked every company", "refilter": "Re-filtered saved postings",
               "since": "Checked every company, listed since last check", "search": "Searched the web, checked every company",
-              "career_pages": "Looked up careers pages", "check": "Checked one company", "scores": "Refreshed company signals"}
+              "career_pages": "Found job boards", "check": "Checked one company", "scores": "Refreshed company signals"}
 
 
 def run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, offline=False,
@@ -379,6 +387,12 @@ def _run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, o
     all_rows = load_company_rows(cfg)
     found_dirty = False
     summary = {} if summary is None else summary
+    companies_added = summary.setdefault("companies_added", [])
+
+    def note_added(kind, data):
+        if kind == "company_added":
+            companies_added.append((data["company"], data.get("how", "")))
+    on_event(note_added)
     targeted = only is not None and only != "missing"
     if targeted:
         search = False  # checking one company: no web search, no metrics refresh
@@ -388,9 +402,9 @@ def _run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, o
         if search is True or (search is None and search_due(cfg, state, now)):
             emit("phase", name="search")
             found_dirty = run_search(cfg, state, all_rows, now, look_back)
-        if find_pages:
-            emit("phase", name="career_pages")
-            found_dirty = find_career_pages(cfg, state, all_rows, now) or found_dirty
+        if find_pages or (only is None and search is not False):
+            emit("phase", name="career_pages")  # companies with no job board: find one
+            found_dirty = find_career_pages(cfg, state, all_rows, now, all_now=find_pages) or found_dirty
         if only is None and cfg["explore"].get("enabled"):
             emit("phase", name="explore")
             found_dirty = explore(cfg, state, all_rows, rules, now) or found_dirty
@@ -493,9 +507,15 @@ def _run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, o
     for line in new_jobs:
         log.info("  NEW  %s", line)
         emit("new_match", text=line)
+    off_event(note_added)
     if new_jobs and not offline:
         from .alerts import new_matches as phone_alert
         phone_alert(cfg, [state["jobs"][k] for k in summary.get("new_keys", [])] or new_jobs)
+    if companies_added and cfg["alerts"].get("companies_added", True):
+        from .alerts import companies_added as phone_companies, companies_message
+        phone_companies(cfg, companies_added)
+        if cfg.get("desktop_notifications", True):
+            notify_text(*companies_message(companies_added))
     if window_start:
         log.info("CHECK  %d posting%s since your last check:", len(report), "" if len(report) == 1 else "s")
         for j in report:

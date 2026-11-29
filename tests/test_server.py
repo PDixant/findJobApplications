@@ -766,3 +766,21 @@ def test_nominations_add_and_not_for_me(client):
     client.post("/api/nominations/skip", params={"key": "greenhouse:nominee:2"})
     left = {n["key"] for n in client.get("/api/nominations").json()}
     assert not left & {"greenhouse:nominee:1", "greenhouse:nominee:2"}
+
+
+def test_search_scores_and_bringing_a_search_back(client):
+    state = jw.load_json(jw.STATE_PATH, {})
+    query = 'site:jobs.lever.co "Frontend"'
+    state.setdefault("search", {})
+    state["search"]["retired"] = {query: {"at": "2026-11-29T12:00:00+00:00", "reason": "No new companies in 6 runs"}}
+    state["search"]["scores"] = {query: {"runs": 6, "results": 40, "boards": 30, "new": 0, "overlap": 30, "companies": []}}
+    state["missing_boards"] = {"Quiet Co": {"reason": "no_jobs", "system": "Jobvite"}}
+    jw.save_json(jw.STATE_PATH, state)
+    d = client.get("/api/discovery").json()
+    gone = next(s for s in d["searches"] if s["query"] == query)
+    assert gone["retired"] == "No new companies in 6 runs" and gone["runs"] == 6 and gone["overlap"] == 30
+    assert d["missing"] == [{"company": "Quiet Co", "reason": "no_jobs", "system": "Jobvite"}]
+    assert client.post("/api/search/bring-back", json={"query": query}).json() == {"ok": True}
+    after = jw.load_json(jw.STATE_PATH, {})["search"]
+    assert query not in after["retired"] and query not in after["scores"]
+    assert client.post("/api/search/bring-back", json={}).status_code == 400

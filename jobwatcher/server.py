@@ -25,7 +25,7 @@ from .config import *  # noqa: F401,F403
 from .companies import *  # noqa: F401,F403
 from .tracker import *  # noqa: F401,F403
 from .tracked import *  # noqa: F401,F403
-from .discovery import add_company, import_companies
+from .discovery import add_company, bring_back_search, import_companies, search_matches
 from .openlists import progress as explore_progress
 from .runner import run_once, refresh_scores
 from .scheduler import Scheduler
@@ -43,7 +43,7 @@ RUN_MODES = {
     "refilter": "Re-filter saved postings",
     "since": "Since your last check",
     "search": "Search the web, then check every company",
-    "career_pages": "Find careers pages for companies with no board",
+    "career_pages": "Find job boards for companies with none",
     "check": "Check one company",
     "scores": "Refresh company signals",
 }
@@ -303,12 +303,23 @@ class Runs:
             if mode == "scores":
                 refresh_scores(cfg, source=source)
                 return
-            found = run_once(
-                cfg, offline=(mode == "refilter"), since_check=(mode == "since"),
-                search=True if mode == "search" else False if mode in ("refilter", "check", "career_pages") else search,
-                find_pages=(mode == "career_pages"), verify=(mode == "check"),
-                only=[company] if mode == "check" else "missing" if mode == "career_pages" else None,
-                label=f"Checked {company}" if mode == "check" else None, source=source)
+            added = []
+
+            def note_added(kind, data):
+                if kind == "company_added":
+                    added.append((data["company"], data.get("how", "")))
+            on_event(note_added)
+            try:
+                found = run_once(
+                    cfg, offline=(mode == "refilter"), since_check=(mode == "since"),
+                    search=True if mode == "search" else False if mode in ("refilter", "check", "career_pages") else search,
+                    find_pages=(mode == "career_pages"), verify=(mode == "check"),
+                    only=[company] if mode == "check" else "missing" if mode == "career_pages" else None,
+                    label=f"Checked {company}" if mode == "check" else None, source=source)
+            finally:
+                off_event(note_added)
+            if added and self.notify and cfg["alerts"].get("companies_added", True):
+                self.notify(*alerts.companies_message(added))
             if found and self.notify:
                 self.notify(f"{len(found)} new {'match' if len(found) == 1 else 'matches'}",
                             "\n".join(f"{m['company']}: {m['title']}" if isinstance(m, dict) else str(m) for m in found[:4]))
@@ -606,11 +617,49 @@ def create_app(token, dev=False, schedule=False):
             log_text = ""
         month = dt.datetime.now().astimezone().strftime("%Y-%m")
         state = files.state()
+        retired = st.get("retired") or {}
+        scores = st.get("scores") or {}
+        latest = {}  # each search's newest result list
+        for run in reversed(history):
+            for p in run.get("searches", []):
+                if "results" in p and p["query"] not in latest:
+                    latest[p["query"]] = {"at": run["at"], "results": p["results"]}
+        running = [q["query"] for q in search_queries(cfg, retired=retired)]
+        searches = []
+        for query in running + [q for q in retired if q not in running]:
+            sc = scores.get(query, {})
+            searches.append({
+                "query": query, "retired": (retired.get(query) or {}).get("reason"),
+                "retired_at": (retired.get(query) or {}).get("at"),
+                **{k: sc.get(k, 0) for k in ("runs", "results", "boards", "new", "overlap")},
+                "matches": search_matches(state, sc), "companies": (sc.get("companies") or [])[-8:],
+                "last": latest.get(query)})
+        missing = state.get("missing_boards") or {}
         return {"days": search_days(history, log_text=log_text), "last": history[-1] if history else None,
                 "last_skip": st.get("last_skip"), "enabled": bool(cfg["search"]["enabled"]),
                 "used": (st.get("queries_by_month") or {}).get(month, 0),
                 "limit": cfg["search"]["monthly_query_limit"],
-                "explore": explore_progress(state, cfg)}
+                "explore": explore_progress(state, cfg), "searches": searches,
+                "judge_after": int(cfg["search"].get("judge_after_runs", 6)),
+                "remove_weak": bool(cfg["search"].get("remove_weak_searches", True)),
+                "missing": [{"company": c, **v} for c, v in sorted(missing.items(), key=lambda kv: kv[0].lower())]}
+
+    @app.post("/api/search/bring-back")
+    def search_bring_back(body: dict = Body(...)):
+        """Run a search Pathfinder removed for not paying off. It's judged afresh."""
+        query = " ".join(str(body.get("query") or "").split())
+        if not query:
+            raise HTTPException(400, "Which search?")
+        held = RunLock()
+        if not held.acquire():
+            raise HTTPException(409, "A run is going. Bring the search back when it finishes.")
+        try:
+            state = load_json(STATE_PATH, {})
+            bring_back_search(state, query)
+            save_json(STATE_PATH, state)
+        finally:
+            held.release()
+        return {"ok": True}
 
     nominations_cache = {}
 
@@ -1082,13 +1131,14 @@ def create_app(token, dev=False, schedule=False):
             _, cfg = settings_module.apply_changes(text, body.get("changes") or {})
         except ConfigError as exc:
             raise HTTPException(400, str(exc)) from None
-        return {"explain": describe_config(cfg), "summary": summarize_config(cfg), "searches": search_queries(cfg, include_removed=True),
+        return {"explain": describe_config(cfg), "summary": summarize_config(cfg), "searches": search_queries(cfg, include_removed=True, retired=files.state().get("search", {}).get("retired")),
                 "pages_per_query": cfg["search"]["pages_per_query"]}
 
     @app.get("/api/search/queries")
     def search_list():
         cfg = config_or_fail()
-        return {"searches": search_queries(cfg, include_removed=True), "pages_per_query": cfg["search"]["pages_per_query"]}
+        return {"searches": search_queries(cfg, include_removed=True, retired=files.state().get("search", {}).get("retired")),
+                "pages_per_query": cfg["search"]["pages_per_query"]}
 
     @app.put("/api/settings")
     def put_settings(body: dict = Body(...)):

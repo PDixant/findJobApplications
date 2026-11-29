@@ -89,8 +89,8 @@ export function Companies() {
         <h1>Companies</h1>
         <div className="head-actions">
           <button className="button" disabled={locked} onClick={() => actions.start("career_pages")}
-            title="Searches the web for the careers page or job board of companies with no board found or nothing readable (one search each), then reads them.">
-            Find careers pages{missing ? ` (${n(missing)})` : ""}
+            title="For every company with no job board, or a careers page showing nothing readable: checks the open company list, then searches for its board or careers page (one search each, up to your monthly limit), then reads what it finds.">
+            Find job boards{missing ? ` (${n(missing)})` : ""}
           </button>
           <button className="button" disabled={locked} onClick={() => actions.start("scores")}
             title="Updates stock metrics and each company's 0 to 100 signal.">Refresh signals</button>

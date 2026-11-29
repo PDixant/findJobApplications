@@ -958,3 +958,127 @@ def test_open_company_list_keeps_only_boards_with_jobs_for_you(tmp_path, monkeyp
     assert explore.explore(cfg, state, rows, rules, now + dt.timedelta(days=1)) is False
     assert read == []  # checked boards wait 60 days
     assert explore.progress(state, cfg)["checked"] == 3
+
+
+def _search_setup(monkeypatch, results):
+    from jobwatcher import discovery
+    monkeypatch.setenv("SERPER_API_KEY", "k")
+    monkeypatch.setattr(discovery, "search_page", lambda provider, key, query, page, look_back, country="": results[query])
+    cfg = jw.load_config()
+    cfg["search"] = {**cfg["search"], "enabled": True, "provider": "serper", "built_queries": False,
+                     "my_queries": list(results), "pages_per_query": 1, "monthly_query_limit": 1000,
+                     "judge_after_runs": 2, "remove_weak_searches": True}
+    return discovery, cfg
+
+
+def test_each_search_keeps_its_results_and_a_score(monkeypatch):
+    results = {
+        "site:greenhouse.io frontend": [("https://job-boards.greenhouse.io/newco/jobs/1", "Frontend at Newco"),
+                                        ("https://job-boards.greenhouse.io/known/jobs/2", "Known job"),
+                                        ("https://example.com/blog", "A blog post")],
+        "site:greenhouse.io react": [("https://job-boards.greenhouse.io/known/jobs/3", "Known again")],
+    }
+    discovery, cfg = _search_setup(monkeypatch, results)
+    rows = [{"company": "Known", "board": "greenhouse", "slug": "known", "enabled": "yes"}]
+    state = {"companies": {}, "jobs": {}}
+    added = []
+    listener = jw.on_event(lambda kind, data: added.append(data["company"]) if kind == "company_added" else None)
+    try:
+        discovery.run_search(cfg, state, rows, dt.datetime(2026, 11, 29, tzinfo=dt.timezone.utc))
+    finally:
+        jw.off_event(listener)
+    assert added == ["Newco"]
+    run = state["search"]["history"][-1]
+    assert [h["outcome"] for h in run["searches"][0]["results"]] == ["added", "watched", "not_board"]
+    assert run["searches"][0]["results"][0]["company"] == "Newco"
+    s1, s2 = (state["search"]["scores"][q] for q in results)
+    assert (s1["runs"], s1["new"], s1["overlap"], s1["results"], s1["companies"]) == (1, 1, 1, 3, ["Newco"])
+    assert (s2["new"], s2["overlap"]) == (0, 1)
+
+
+def test_searches_that_stop_paying_off_are_taken_out_and_can_come_back(monkeypatch):
+    results = {
+        "finds-nothing": [("https://job-boards.greenhouse.io/known/jobs/3", "Known again")],
+        "finds-wrong-companies": [("https://job-boards.greenhouse.io/wrongco/jobs/1", "Sales at Wrongco")],
+        "finds-good-companies": [("https://job-boards.greenhouse.io/goodco/jobs/1", "Frontend at Goodco")],
+    }
+    discovery, cfg = _search_setup(monkeypatch, results)
+    rows = [{"company": "Known", "board": "greenhouse", "slug": "known", "enabled": "yes"}]
+    state = {"companies": {}, "jobs": {"k1": {"company": "Goodco", "title": "Frontend Engineer"}}}
+    when = dt.datetime(2026, 11, 29, tzinfo=dt.timezone.utc)
+    for run in range(4):
+        discovery.run_search(cfg, state, rows, when + dt.timedelta(days=run))
+        retired = state["search"].get("retired", {})
+        if run == 1:  # two runs (judge_after_runs) with no new companies
+            assert set(retired) == {"finds-nothing"} and "No new companies in 2 runs" in retired["finds-nothing"]["reason"]
+            assert "100% of its results were companies you already watch" in retired["finds-nothing"]["reason"]
+    # its company never had a job for you: out after twice as many runs; the one with a match stays
+    assert set(retired) == {"finds-nothing", "finds-wrong-companies"}
+    assert "haven't had a job for you" in retired["finds-wrong-companies"]["reason"]
+    sent = [q["query"] for q in jw.search_queries(cfg, retired=retired)]
+    assert sent == ["finds-good-companies"]
+    listed = {q["query"]: q for q in jw.search_queries(cfg, include_removed=True, retired=retired)}
+    assert listed["finds-nothing"]["removed"] and listed["finds-nothing"]["retired"]
+    discovery.bring_back_search(state, "finds-nothing")
+    assert "finds-nothing" not in state["search"]["retired"] and "finds-nothing" not in state["search"]["scores"]
+    cfg["search"]["remove_weak_searches"] = False
+    assert discovery.retire_weak_searches(cfg, state, when) == []
+
+
+def test_companies_with_no_board_get_one_found(monkeypatch):
+    """The open company list first (no search), then one search each: a board must belong to the
+    company, a careers page is taken for a company with none, and a page on a system Pathfinder
+    can't read is named."""
+    from jobwatcher import boards, discovery, openlists
+    monkeypatch.setenv("SERPER_API_KEY", "k")
+    monkeypatch.setattr(openlists, "load_list", lambda state, now: [("breezy", "acme"), ("greenhouse", "other")])
+    monkeypatch.setitem(boards.FETCHERS, "breezy", lambda slug, host=None, auto=False: {"slug": slug, "jobs": []})
+    searches = {
+        '"Bolt Labs"': [("https://job-boards.greenhouse.io/othercorp", "Other Corp jobs"),
+                        ("https://jobs.lever.co/bolt", "Bolt Labs - Jobs")],
+        '"Quiet Co"': [],
+        '"New Co" careers jobs': [("https://www.linkedin.com/company/newco", "New Co | LinkedIn"),
+                                  ("https://newco.com/careers", "Careers at New Co")],
+    }
+    asked = []
+
+    def fake_search(provider, key, query, page, look_back, country=""):
+        asked.append(query)
+        return next(v for k, v in searches.items() if query.startswith(k))
+    monkeypatch.setattr(discovery, "search_page", fake_search)
+    monkeypatch.setattr(discovery, "robots_allow", lambda url: True)
+    monkeypatch.setattr(discovery, "get_page",
+                        lambda url, **k: (url, '<script src="https://jobs.jobvite.com/quiet/widget.js"></script>'))
+    cfg = jw.load_config()
+    cfg["explore"] = {**cfg["explore"], "enabled": True}
+    cfg["search"] = {**cfg["search"], "provider": "serper", "career_page_lookups_per_run": 10}
+    rows = [{"company": "Acme", "board": "auto", "enabled": "yes"},
+            {"company": "Bolt Labs", "board": "website", "careers_url": "https://bolt.dev/careers", "enabled": "yes"},
+            {"company": "Quiet Co", "board": "website", "careers_url": "https://quiet.co/careers", "enabled": "yes"},
+            {"company": "New Co", "board": "auto", "enabled": "yes"},
+            {"company": "Fine Co", "board": "greenhouse", "slug": "fineco", "enabled": "yes"}]
+    state = {"companies": {"Acme": {"result": "NOT FOUND"}, "Bolt Labs": {"result": "NO JOBS READ"},
+                           "Quiet Co": {"result": "NO JOBS READ"}, "New Co": {"result": "NOT FOUND"},
+                           "Fine Co": {"result": "OK"}}, "jobs": {}}
+    now = dt.datetime(2026, 11, 29, 17, tzinfo=dt.timezone.utc)
+    assert discovery.find_career_pages(cfg, state, rows, now) is True
+    by = {r["company"]: r for r in rows}
+    assert (by["Acme"]["board"], by["Acme"]["slug"]) == ("breezy", "acme")  # from the open list, no search
+    assert not any("Acme" in q for q in asked)
+    assert (by["Bolt Labs"]["board"], by["Bolt Labs"]["slug"]) == ("lever", "bolt")  # not Other Corp's board
+    assert by["New Co"]["board"] == "website" and by["New Co"]["careers_url"] == "https://newco.com/careers"
+    assert by["Fine Co"]["board"] == "greenhouse" and len(asked) == 3
+    assert state["missing_boards"] == {"Quiet Co": {"reason": "no_jobs", "looked_up": "2026-11-29", "system": "Jobvite"}}
+    asked.clear()
+    discovery.find_career_pages(cfg, state, rows, now + dt.timedelta(days=1))
+    assert asked == []  # found ones leave the queue; Quiet Co waits 60 days before another search
+
+
+def test_a_run_tells_you_which_companies_it_added(monkeypatch):
+    from jobwatcher import alerts
+    sent = []
+    monkeypatch.setattr(alerts, "send", lambda cfg, title, message, url=None: sent.append((title, message)) or True)
+    assert alerts.companies_added({}, [("Newco", "search"), ("Acme", "open company list")])
+    assert sent == [("2 companies added to Pathfinder", "Newco, Acme")]
+    many = [(f"Co {i}", "search") for i in range(15)]
+    assert alerts.companies_message(many)[1].endswith("and 3 more")

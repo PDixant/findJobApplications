@@ -42,11 +42,16 @@ FIELDS = {
                                      "change your titles, places or sites and the new searches built from them run"),
         ("my_queries", "lines", "Your own searches, one per line, sent exactly as written (Google search syntax). "
                                 "Keep site: in each so results link to job boards; other links are ignored"),
+        ("remove_weak_searches", "bool", "Take out searches that stop paying off: no new companies in their last "
+                                         "few runs and no matches from the companies they found. Removed ones can be brought back"),
+        ("judge_after_runs", "number", "Runs a search gets before it can be taken out (it needs twice as many "
+                                       "if it found companies that haven't had a job for you yet)"),
         ("pages_per_query", "number", "Result pages (10 results each) to read per search. 3 to 5 is plenty: "
                                       "most searches run out of fresh results before page 5"),
         ("monthly_query_limit", "number", "Never use more searches than this in a month"),
         ("new_companies", "choice:watch,review", "watch = start watching new companies right away; review = add them turned off"),
-        ("career_page_lookups_per_run", "number", "Careers pages to look up per run with Find careers pages"),
+        ("career_page_lookups_per_run", "number", "Companies with no job board to look up each run, one search each. "
+                                                  "Find job boards on Companies looks up all of them at once. 0 = only then"),
     ],
     "explore": [
         ("enabled", "bool", "Check companies from an open list of about 15,000 job boards (Greenhouse, Ashby, Lever, "
@@ -91,6 +96,8 @@ FIELDS = {
         ("resume_rules", "text", "Your rules for tailoring it (a text file; built-in rules if missing)"),
     ],
     "alerts": [
+        ("companies_added", "bool", "Tell me when a run adds companies (on this computer, and on your phone if "
+                                    "phone alerts are set up), whether search, the open list or a careers-page lookup found them"),
         ("ntfy_server", "text", "The ntfy server (leave as https://ntfy.sh unless you run your own)"),
     ],
 }

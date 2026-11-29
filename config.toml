@@ -199,7 +199,11 @@ monthly_query_limit = 1000
 #   "review" = add them with enabled = no, so you choose which ones to switch on
 new_companies = "watch"
 
-# How many companies --find-career-pages looks up per run (one query each).
+# Companies with no job board (or a careers page showing nothing readable)
+# to look up each run, one query each: the open company list first, then a
+# search for the company's board or careers page. Anything found is read in
+# the same run, and the company isn't searched for again. 0 = only when you
+# press Find job boards on Companies, which looks up all of them at once.
 career_page_lookups_per_run = 50
 
 
