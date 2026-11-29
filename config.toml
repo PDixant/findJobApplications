@@ -204,6 +204,41 @@ career_page_lookups_per_run = 50
 
 
 # ---------------------------------------------------------------------
+# 3b. Open company lists
+# ---------------------------------------------------------------------
+# About 15,000 companies' job boards (Greenhouse, Ashby, Lever, BambooHR,
+# Breezy) from a public list on GitHub (jayraj0975/public-ats-job-feeds).
+# Each run reads a batch once and adds a company only if it has a job with
+# one of your titles in one of your regions. No key needed.
+[explore]
+
+# enabled = true
+# boards_per_run = 1000     # one request each; the list takes about 15 runs
+# recheck_days = 60         # boards with nothing for you are looked at again after this
+
+
+# ---------------------------------------------------------------------
+# 3c. Job feeds
+# ---------------------------------------------------------------------
+# Feeds that list many companies' jobs at once. Your filters decide what
+# becomes a match, as for the job boards. Each posting links to the feed.
+#   Adzuna: a job search across many sites. Free keys (app ID and key) at
+#     developer.adzuna.com; add them under Settings, Keys.
+#   Jobicy: remote jobs (read at most once an hour).
+#   We Work Remotely: remote programming jobs.
+#   Hacker News "Who is hiring?": the monthly thread, read once a day.
+[feeds]
+
+# adzuna = true
+# adzuna_countries = ["ca"]          # ca, us, gb ...
+# adzuna_searches_per_run = 10       # one per job title and country, taking turns
+# jobicy = true
+# jobicy_geo = "canada,usa"
+# weworkremotely = true
+# hackernews = true
+
+
+# ---------------------------------------------------------------------
 # 4. Company careers websites
 # ---------------------------------------------------------------------
 # Used for companies in companies.csv with board = website or other and a
@@ -358,3 +393,4 @@ ntfy_server = "https://ntfy.sh"
 # first_check_lookback_hours = 24        # how far the first --since-last-check looks back
 # workday_search_terms = ["software engineer", "software developer", "frontend", "full stack", "web developer"]
 # extra_companies = []                   # quick additions, e.g. ["greenhouse:acme", "lever:widgetco"]
+# all_postings_hours = 24                # all_postings.csv lists postings first seen in this many hours (0 = all)

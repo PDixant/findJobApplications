@@ -28,7 +28,7 @@ FIELDS = {
         ("provider", "choice:serper,brave,serpapi", "Which search service to use"),
         ("runs_per_day", "number", "Searches per day"),
         ("look_back", "choice:day,week,month", "How far back each search looks"),
-        ("sites", "choices:ashby,greenhouse,lever,workable,smartrecruiters,workday", "Job sites to search"),
+        ("sites", "choices:ashby,greenhouse,lever,workable,smartrecruiters,workday,gem,rippling,breezy,bamboohr", "Job sites to search"),
         ("same_titles_as_jobs", "bool", "Search for the same job titles as your job filter (Which jobs, above). "
                                         "Long lists are split over several searches, so none gets cut off"),
         ("titles", "list", "Titles to search for when the switch above is off"),
@@ -47,6 +47,23 @@ FIELDS = {
         ("monthly_query_limit", "number", "Never use more searches than this in a month"),
         ("new_companies", "choice:watch,review", "watch = start watching new companies right away; review = add them turned off"),
         ("career_page_lookups_per_run", "number", "Careers pages to look up per run with Find careers pages"),
+    ],
+    "explore": [
+        ("enabled", "bool", "Check companies from an open list of about 15,000 job boards (Greenhouse, Ashby, Lever, "
+                            "BambooHR, Breezy) and add the ones with a job for you: one of your titles in one of your regions"),
+        ("boards_per_run", "number", "Boards from the list to check per run. Each is one request; 1,000 adds about "
+                                     "three minutes to a run and gets through the list in about 15 runs"),
+        ("recheck_days", "number", "Days before a board with nothing for you is checked again"),
+    ],
+    "feeds": [
+        ("adzuna", "bool", "Adzuna: a job search across many sites, with your own free keys (Settings, Keys)"),
+        ("adzuna_countries", "list", "Adzuna countries, as codes: ca, us, gb and so on"),
+        ("adzuna_searches_per_run", "number", "Adzuna searches per run, one per job title and country, taking "
+                                              "turns through your titles. The free plan allows about 250 a day"),
+        ("jobicy", "bool", "Jobicy: remote jobs, read at most once an hour"),
+        ("jobicy_geo", "text", "Where Jobicy's jobs must be open to, such as canada,usa"),
+        ("weworkremotely", "bool", "We Work Remotely: remote programming jobs"),
+        ("hackernews", "bool", "Hacker News \"Who is hiring?\": this month's thread, read once a day"),
     ],
     "career_sites": [
         ("enabled", "bool", "Read companies' own careers websites"),
@@ -88,6 +105,7 @@ FIELDS = {
     ],
 }
 SECTION_TITLES = {"jobs": "Which jobs", "places": "Where", "search": "Finding new companies",
+                  "explore": "Open company lists", "feeds": "Job feeds",
                   "career_sites": "Careers websites", "tracker": "Runs and alerts", "outreach": "Recruiter emails",
                   "schedule": "Automatic runs", "ai": "AI help (Claude)", "alerts": "Phone alerts"}
 

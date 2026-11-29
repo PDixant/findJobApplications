@@ -26,6 +26,8 @@ from .companies import *  # noqa: F401,F403
 from .tracker import *  # noqa: F401,F403
 from .tracked import *  # noqa: F401,F403
 from .discovery import add_company, import_companies
+from .openlists import progress as explore_progress
+from .feeds import NAMES as FEED_NAMES
 from .runner import run_once, refresh_scores
 from .scheduler import Scheduler
 from .filters import Rules, find_nominations, level_for
@@ -165,7 +167,8 @@ class CompaniesFile:
 
 
 EDITABLE_COMPANY = {"board", "slug", "careers_url", "domain", "ats", "enabled", "region", "priority", "notes", "hubs"}
-BOARD_CHOICES = ["auto", "greenhouse", "ashby", "lever", "workday", "smartrecruiters", "workable", "website", "other"]
+BOARD_CHOICES = ["auto", "greenhouse", "ashby", "lever", "workday", "smartrecruiters", "workable", "gem", "bamboohr",
+                 "breezy", "rippling", "website", "other"]
 
 
 def lock_held_elsewhere():
@@ -603,10 +606,16 @@ def create_app(token, dev=False, schedule=False):
         except OSError:
             log_text = ""
         month = dt.datetime.now().astimezone().strftime("%Y-%m")
+        state = files.state()
+        feeds_seen = state.get("feeds", {})
+        feeds = [{"id": f, "name": name, "on": bool(cfg["feeds"].get(f)), **{
+                     k: feeds_seen.get(f, {}).get(k) for k in ("read", "postings", "new", "note", "error", "skipped")}}
+                 for f, name in FEED_NAMES.items()]
         return {"days": search_days(history, log_text=log_text), "last": history[-1] if history else None,
                 "last_skip": st.get("last_skip"), "enabled": bool(cfg["search"]["enabled"]),
                 "used": (st.get("queries_by_month") or {}).get(month, 0),
-                "limit": cfg["search"]["monthly_query_limit"]}
+                "limit": cfg["search"]["monthly_query_limit"],
+                "explore": explore_progress(state, cfg), "feeds": feeds}
 
     nominations_cache = {}
 

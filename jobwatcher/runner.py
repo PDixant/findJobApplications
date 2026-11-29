@@ -11,6 +11,8 @@ from .filters import *  # noqa: F401,F403
 from .discovery import *  # noqa: F401,F403
 from .tracker import *  # noqa: F401,F403
 from .tracked import *  # noqa: F401,F403
+from .openlists import explore
+from .feeds import read_feeds
 
 
 def fetch_board(row, state, rules, has_text, now, max_age, window_start, known_boards, detail_cap):
@@ -390,6 +392,9 @@ def _run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, o
         if find_pages:
             emit("phase", name="career_pages")
             found_dirty = find_career_pages(cfg, state, all_rows, now) or found_dirty
+        if only is None and cfg["explore"].get("enabled"):
+            emit("phase", name="explore")
+            found_dirty = explore(cfg, state, all_rows, rules, now) or found_dirty
         emit("phase", name="metrics")
     csv_dirty = False if offline or only is not None else refresh_metrics(cfg, all_rows, force=refresh)
     csv_dirty = csv_dirty or found_dirty
@@ -412,6 +417,10 @@ def _run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, o
         if not offline:  # step 1: download
             changed, stats = fetch_all(cfg, state, store, rows, rules, now, max_age, window_start, verify)
             csv_dirty = changed or csv_dirty
+            if only is None and not CANCEL.is_set() and any(cfg["feeds"].get(f) for f in (
+                    "adzuna", "jobicy", "weworkremotely", "hackernews")):
+                emit("phase", name="feeds")
+                read_feeds(cfg, state, store, now)
         csv_dirty = take_pending_company_edits(cfg, all_rows) or csv_dirty  # edits made in the app meanwhile
         if csv_dirty:
             save_company_rows(cfg, all_rows)
@@ -438,7 +447,11 @@ def _run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, o
         emit("phase", name="export")
         csv_name = cfg.get("all_postings_csv", "all_postings.csv")
         if csv_name:  # "" turns the spreadsheet copy off
-            store.export_csv(BASE / csv_name, set(state["jobs"]))
+            hours_kept = float(cfg.get("all_postings_hours", 24))
+            previous = parse_date(state.get("last_run"))
+            if hours_kept and previous:  # never shorter than the gap since the last run
+                hours_kept = max(hours_kept, (now - previous).total_seconds() / 3600 + 1)
+            store.export_csv(BASE / csv_name, set(state["jobs"]), hours=hours_kept, now=now)
         saved_total, saved_open = store.counts()
     finally:
         store.close()

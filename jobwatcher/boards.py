@@ -1,4 +1,5 @@
-"""Job-board readers (Greenhouse, Ashby, Lever, SmartRecruiters, Workable, Workday), link recognition and board detection."""
+"""Job-board readers (Greenhouse, Ashby, Lever, SmartRecruiters, Workable, Workday, Gem, BambooHR,
+Breezy HR, Rippling), link recognition and board detection."""
 from __future__ import annotations
 
 from .base import *  # noqa: F401,F403
@@ -313,15 +314,145 @@ def fetch_workday(slug, host=None, auto=False):
     return result(canonical, jobs, complete=complete, note=note, partial=not ordered and not complete)
 
 
+# --- Gem, BambooHR, Breezy HR and Rippling: public feeds their own careers pages load
+def _page_detail(url):
+    """A posting's description and date from its own page's standard job data (JSON-LD),
+    or the page's text when it has none. {} when the page can't be read, so it's tried again."""
+    from .website import get_page, jobs_on_page, parse_page  # website.py imports this module
+    got = get_page(url)
+    if not got:
+        return {}
+    parsed = parse_page(got[1])
+    found = jobs_on_page(parsed, got[0])
+    if found:
+        return {"text": found[0]["text"], "posted": found[0]["posted"]}
+    text = " ".join(" ".join(parsed.text).split())
+    return {"text": text} if text else {}
+
+
+def _with_remote(locs, remote, where=""):
+    if remote and not any("remote" in l.lower() for l in locs):
+        locs.append(f"Remote {where}".strip())
+    return locs
+
+
+def fetch_gem(slug, host=None, auto=False):
+    """jobs.gem.com boards, through Gem's documented Job Board API (descriptions included)."""
+    data = get_json(f"https://api.gem.com/job_board/v0/{quote(slug)}/job_posts/")
+    if not isinstance(data, list):
+        return None
+    jobs = []
+    for j in data:
+        if not isinstance(j, dict):
+            continue
+        locs = []
+        for name in [(j.get("location") or {}).get("name")] + [
+                (o.get("location") or {}).get("name") or o.get("name") for o in j.get("offices") or []]:
+            if name and name not in locs:
+                locs.append(name)
+        remote = str(j.get("location_type") or "").lower() == "remote"
+        jobs.append({
+            "key": f"gem:{slug}:{j.get('id')}", "title": j.get("title", ""),
+            "locations": _with_remote(locs, remote, locs[0] if locs else ""),
+            "url": j.get("absolute_url") or f"https://jobs.gem.com/{slug}/{j.get('id')}",
+            "posted": parse_date(j.get("first_published_at") or j.get("created_at")),
+            "text": j.get("content_plain") or html_to_text(j.get("content") or ""),
+        })
+    return result(slug, jobs)
+
+
+def _bamboo_detail(slug, job_id):
+    d = get_json(f"https://{slug}.bamboohr.com/careers/{job_id}/detail")
+    job = ((d or {}).get("result") or {}).get("jobOpening") if isinstance(d, dict) else None
+    if not isinstance(job, dict):
+        return {}
+    return {"text": html_to_text(job.get("description") or "").strip(), "posted": parse_date(job.get("datePosted"))}
+
+
+def fetch_bamboohr(slug, host=None, auto=False):
+    """{company}.bamboohr.com/careers: the list, then a description only for postings that could match."""
+    if not re.fullmatch(r"[a-z0-9-]{1,63}", slug.lower()):
+        return None
+    data = get_json(f"https://{slug.lower()}.bamboohr.com/careers/list")
+    if not isinstance(data, dict) or not isinstance(data.get("result"), list):
+        return None
+    jobs = []
+    for j in data["result"]:
+        where = j.get("atsLocation") or j.get("location") or {}
+        loc = ", ".join(str(x) for x in (where.get("city"), where.get("state") or where.get("province"),
+                                         where.get("country")) if x)
+        remote = bool(j.get("isRemote")) or str(j.get("locationType")) == "1"
+        jobs.append({
+            "key": f"bamboohr:{slug.lower()}:{j.get('id')}", "title": j.get("jobOpeningName", ""),
+            "locations": _with_remote([loc] if loc else [], remote, where.get("country") or ""),
+            "url": f"https://{slug.lower()}.bamboohr.com/careers/{j.get('id')}", "posted": None,
+            "text": None, "load_detail": partial(_bamboo_detail, slug.lower(), j.get("id")),
+        })
+    return result(slug.lower(), jobs)
+
+
+def fetch_breezy(slug, host=None, auto=False):
+    """{company}.breezy.hr: the board's JSON feed, then a description from the posting page."""
+    if not re.fullmatch(r"[a-z0-9-]{1,63}", slug.lower()):
+        return None
+    data = get_json(f"https://{slug.lower()}.breezy.hr/json")
+    if not isinstance(data, list):
+        return None
+    jobs = []
+    for j in data:
+        if not isinstance(j, dict) or not j.get("url"):
+            continue
+        locs, remote, country = [], False, ""
+        for l in (j.get("locations") or []) + [j.get("location") or {}]:
+            if not isinstance(l, dict):
+                continue
+            remote = remote or bool(l.get("is_remote"))
+            country = country or ((l.get("country") or {}).get("name") or "")
+            name = l.get("name")
+            label = name if not name or not country or country in name else f"{name}, {country}"
+            if label and label not in locs:
+                locs.append(label)
+        jobs.append({
+            "key": f"breezy:{slug.lower()}:{j.get('id')}", "title": j.get("name", ""),
+            "locations": _with_remote(locs, remote, country), "url": j["url"],
+            "posted": parse_date(j.get("published_date")), "text": None,
+            "load_detail": partial(_page_detail, j["url"]),
+        })
+    return result(slug.lower(), jobs)
+
+
+def fetch_rippling(slug, host=None, auto=False):
+    """ats.rippling.com boards. The feed lists each job once per place and has no descriptions
+    or dates, so the posting page supplies those for jobs that could match."""
+    data = get_json(f"https://api.rippling.com/platform/api/ats/v1/board/{quote(slug)}/jobs")
+    if not isinstance(data, list):
+        return None
+    merged = {}
+    for j in data:
+        if not isinstance(j, dict) or not j.get("uuid"):
+            continue
+        job = merged.setdefault(j["uuid"], {
+            "key": f"rippling:{slug}:{j['uuid']}", "title": j.get("name", ""), "locations": [],
+            "url": j.get("url") or f"https://ats.rippling.com/{slug}/jobs/{j['uuid']}", "posted": None,
+            "text": None})
+        place = (j.get("workLocation") or {}).get("label")
+        if place and place not in job["locations"]:
+            job["locations"].append(place)
+    for job in merged.values():
+        job["load_detail"] = partial(_page_detail, job["url"])
+    return result(slug, list(merged.values()))
+
+
 # --- Recognising job-board links
-# Any job or board link from Greenhouse, Ashby, Lever, Workable, SmartRecruiters or Workday
+# Any job or board link from Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Workday, Gem,
+# BambooHR, Breezy HR or Rippling
 # can be turned into (board, slug). Search results, careers pages and --add all use this.
 NOT_SLUGS = {"embed", "v0", "v1", "v3", "api", "j", "jobs", "job", "careers", "search", "wday",
              "posting-api", "job-board", "postings", "companies", "widget", "accounts", "static",
              "assets", "favicon.ico", "robots.txt", "sitemap.xml", "apply", "login", "signup", "www"}
 BOARD_URL_RE = re.compile(
     r"(?:https?:)?//[A-Za-z0-9.-]+\.(?:greenhouse\.io|ashbyhq\.com|lever\.co|workable\.com|"
-    r"smartrecruiters\.com|myworkdayjobs\.com)[^\s\"'<>\\)]*")
+    r"smartrecruiters\.com|myworkdayjobs\.com|gem\.com|bamboohr\.com|breezy\.hr|rippling\.com)[^\s\"'<>\\)]*")
 LEVER_EMBED_RE = re.compile(r"accountName\s*[:=]\s*['\"]([\w.-]+)['\"]")
 
 
@@ -392,6 +523,20 @@ def board_from_url(url):
         if not site or site.lower() == "wday" or not re.fullmatch(r"[\w.-]{1,80}", site):
             return None  # site names like "Careers" or "jobs" are normal on Workday
         return "workday", f"https://{parts[0]}.{parts[1]}.myworkdayjobs.com/{site}"
+    if host == "jobs.gem.com" and segs:
+        return pick("gem", segs[0])
+    if host == "api.gem.com" and len(segs) >= 3 and segs[:2] == ["job_board", "v0"]:
+        return pick("gem", segs[2])
+    sub_host = host.split(".")[0]
+    if host.endswith(".bamboohr.com") and host.count(".") == 2 and sub_host not in ("www", "api", "help"):
+        return pick("bamboohr", sub_host)
+    if host.endswith(".breezy.hr") and host.count(".") == 2 and sub_host not in ("www", "app", "api", "help"):
+        return pick("breezy", sub_host)
+    if host == "ats.rippling.com" and segs:
+        rest = segs[1:] if re.fullmatch(r"[a-z]{2}-[A-Za-z]{2}", segs[0]) else segs
+        return pick("rippling", rest[0]) if rest and rest[0] not in ("api", "embed") else None
+    if host == "api.rippling.com" and "board" in segs and segs.index("board") + 1 < len(segs):
+        return pick("rippling", segs[segs.index("board") + 1])
     return None
 
 
@@ -425,8 +570,11 @@ def find_boards_in_html(text):
 
 FETCHERS = {"greenhouse": fetch_greenhouse, "ashby": fetch_ashby, "lever": fetch_lever,
             "smartrecruiters": fetch_smartrecruiters, "workable": fetch_workable,
-            "workday": fetch_workday}  # website.py adds "website"
+            "workday": fetch_workday, "gem": fetch_gem, "bamboohr": fetch_bamboohr,
+            "breezy": fetch_breezy, "rippling": fetch_rippling}  # website.py adds "website"
 AUTO_ORDER = ["greenhouse", "ashby", "lever", "smartrecruiters", "workable"]
+# Guessed only for companies whose ats column names them; otherwise found from careers pages.
+HINT_ONLY = ["gem", "bamboohr", "breezy", "rippling"]
 
 
 def slug_variants(name):
@@ -448,7 +596,8 @@ def slug_variants(name):
 
 
 ATS_HINTS = {"greenhouse": ["greenhouse"], "ashby": ["ashby"], "lever": ["lever"], "workable": ["workable"],
-             "smartrecruiters": ["smartrecruiters"], "internal": [], "own": [], "workday": [], "icims": [],
+             "smartrecruiters": ["smartrecruiters"], "gem": ["gem"], "bamboohr": ["bamboohr"],
+             "breezy": ["breezy"], "rippling": ["rippling"], "internal": [], "own": [], "workday": [], "icims": [],
              "taleo": [], "successfactors": [], "other": []}
 
 
@@ -470,7 +619,8 @@ def load_company(entry, state, only=None):
         variants = slug_variants(entry)
         # Workable and SmartRecruiters allow the fewest requests, so only the likeliest spelling
         # is tried there unless the company is known to use them.
-        candidates = [(p, v, True) for p in AUTO_ORDER if only is None or p in only
+        order = AUTO_ORDER if only is None else [p for p in AUTO_ORDER + HINT_ONLY if p in only]
+        candidates = [(p, v, True) for p in order
                       for v in (variants if only or p not in ("workable", "smartrecruiters") else variants[:1])]
 
     for provider, slug, auto in candidates:
@@ -491,7 +641,8 @@ def load_company(entry, state, only=None):
 
 
 GUESS_SITES = {"greenhouse": "greenhouse.io", "lever": "lever.co", "ashby": "ashbyhq.com",
-               "workday": "myworkdayjobs.com", "smartrecruiters": "smartrecruiters.com", "workable": "workable.com"}
+               "workday": "myworkdayjobs.com", "smartrecruiters": "smartrecruiters.com", "workable": "workable.com",
+               "gem": "gem.com", "bamboohr": "bamboohr.com", "breezy": "breezy.hr", "rippling": "rippling.com"}
 
 
 def guessing_paused(provider):

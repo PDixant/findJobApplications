@@ -4,7 +4,8 @@ import { send, upload, type Company, type ImportPreview } from "../api";
 import { toast } from "../live";
 import { n } from "../format";
 
-const BOARDS = ["auto", "greenhouse", "ashby", "lever", "workday", "smartrecruiters", "workable", "website", "other"];
+const BOARDS = ["auto", "greenhouse", "ashby", "lever", "workday", "smartrecruiters", "workable", "gem", "bamboohr",
+  "breezy", "rippling", "website", "other"];
 const BOARD_HELP: Record<string, string> = {
   auto: "Find the job board on the next run",
   website: "Read the company's own careers page",

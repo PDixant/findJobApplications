@@ -4,6 +4,15 @@ from __future__ import annotations
 from .base import *  # noqa: F401,F403
 
 
+def _aware(stamp):
+    """A saved time as a UTC-aware datetime (older rows may lack the offset)."""
+    try:
+        t = dt.datetime.fromisoformat(stamp) if stamp else None
+    except ValueError:
+        return None
+    return t.replace(tzinfo=dt.timezone.utc) if t and t.tzinfo is None else t
+
+
 # ----------------------------------------------------------------- local postings store
 class PostingStore:
     """Every posting from every board, kept locally in SQLite. Filtering reads from here,
@@ -81,11 +90,23 @@ class PostingStore:
         r = self.db.execute("SELECT COUNT(*), SUM(open) FROM postings").fetchone()
         return r[0] or 0, r[1] or 0
 
-    def export_csv(self, path, tracked):
-        """The 'all postings' list: every open posting, newest first, readable in Excel."""
+    def close_unseen(self, provider, before, now):
+        """Mark a feed's postings closed once it hasn't listed them since `before`. Feeds show only
+        their newest jobs, so a posting missing from one read isn't proof it was taken down."""
+        self.db.execute("UPDATE postings SET open=0, closed=? WHERE provider=? AND open=1 AND last_seen<?",
+                        (now.isoformat(), provider, before.isoformat()))
+        self.db.commit()
+
+    def export_csv(self, path, tracked, hours=24, now=None):
+        """The 'all postings' list for Excel: open postings first seen in the last `hours` hours
+        (0 for every open posting), newest first. Each run rewrites it, so it never grows past a
+        day's worth. Older postings stay in postings.db, which needs them to tell new from seen."""
         rows = self.db.execute(
             "SELECT first_seen, posted, company, title, locations, provider, url, key FROM postings"
             " WHERE open=1 ORDER BY COALESCE(posted, first_seen) DESC").fetchall()
+        if hours:
+            since = (now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(hours=hours)
+            rows = [r for r in rows if _aware(r["first_seen"]) and _aware(r["first_seen"]) >= since]
         tmp = path.with_name(path.stem + ".saving.csv")
         try:
             with open(tmp, "w", newline="", encoding="utf-8-sig") as f:

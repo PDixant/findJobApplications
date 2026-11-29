@@ -139,7 +139,8 @@ SETTINGS = {"search_terms": ["software engineer", "software developer", "fronten
             "backoff": 30,
             # Minimum seconds between requests to the same site, shared by all worker threads.
             "host_intervals": {"workable.com": 2.0, "smartrecruiters.com": 0.5, "myworkdayjobs.com": 0.5,
-                               "lever.co": 0.3, "ashbyhq.com": 0.3, "greenhouse.io": 0.2,
+                               "lever.co": 1.0,  # api.lever.co's robots.txt asks for about a second
+                               "ashbyhq.com": 0.3, "greenhouse.io": 0.2,
                                "api.search.brave.com": 1.1, "default": 0.3},
             # Companies' own careers websites get more room than the job-board APIs.
             "website_interval": 1.0,
@@ -253,7 +254,7 @@ class HostLimiter:
     """Spaces out requests to each site across all worker threads, and pauses a site
     entirely when it answers 429 Too Many Requests."""
     SITES = ("myworkdayjobs.com", "lever.co", "greenhouse.io", "ashbyhq.com",
-             "smartrecruiters.com", "workable.com")
+             "smartrecruiters.com", "workable.com", "gem.com", "adzuna.com", "jobicy.com", "algolia.com", "bamboohr.com", "breezy.hr", "rippling.com")
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -552,7 +553,7 @@ class Busy(Exception):
 
 # ----------------------------------------------------------------- keep secrets out of logs
 SECRET_NAMES = ("ANTHROPIC_API_KEY", "SERPER_API_KEY", "BRAVE_API_KEY", "SERPAPI_API_KEY", "HUNTER_API_KEY",
-                "GMAIL_APP_PASSWORD", "NTFY_TOPIC")
+                "GMAIL_APP_PASSWORD", "NTFY_TOPIC", "ADZUNA_APP_KEY")
 _SECRET_PARAM = re.compile(r"((?:api_key|apikey|token|key|password)=)[^&\s\"']+", re.I)
 
 

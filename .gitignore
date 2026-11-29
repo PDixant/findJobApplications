@@ -3,6 +3,8 @@ job_tracker.xlsx
 job_watcher_state.json
 postings.db
 all_postings.csv
+open_company_list.json
+open_company_list.saving.json
 ~$*
 *.saving.xlsx
 *.saving.csv

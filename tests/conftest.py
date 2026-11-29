@@ -19,6 +19,10 @@ sys.path.insert(0, str(ROOT))
 config = (ROOT / "config.toml").read_text(encoding="utf-8")
 config = config.replace("# website_seconds_between_requests = 1.0", "website_seconds_between_requests = 0.0")
 config = config.replace('companies_file = "my_companies.csv"', 'companies_file = "companies.csv"')
+# The open company list and the job feeds live on the internet; their own tests use fake responses.
+config = config.replace("[explore]\n", "[explore]\nenabled = false\n", 1)
+config = config.replace("[feeds]\n", "[feeds]\nadzuna = false\njobicy = false\nweworkremotely = false\n"
+                                      "hackernews = false\n", 1)
 (HOME / "my_settings.toml").write_text(config, encoding="utf-8")  # your own settings file
 for name in ("about_me.example.md",):
     shutil.copy(ROOT / name, HOME / name)

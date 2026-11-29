@@ -10,6 +10,8 @@ export const PHASES: Record<string, string> = {
   starting: "Starting",
   search: "Searching the web for new companies",
   career_pages: "Looking up careers pages",
+  explore: "Checking companies from the open list",
+  feeds: "Reading job feeds",
   metrics: "Updating company signals",
   boards: "Reading job boards",
   postings: "Saving the postings",
@@ -23,6 +25,8 @@ export const PHASES: Record<string, string> = {
 const STEP: Record<string, { doing: string; done: string }> = {
   search: { doing: "Searching the web for new companies", done: "Searched the web for new companies" },
   career_pages: { doing: "Looking up careers pages", done: "Looked up careers pages" },
+  explore: { doing: "Checking companies from the open list", done: "Checked companies from the open list" },
+  feeds: { doing: "Reading job feeds", done: "Read the job feeds" },
   metrics: { doing: "Updating company signals", done: "Updated company signals" },
   boards: { doing: "Reading job boards", done: "Checked the job boards" },
   postings: { doing: "Saving the postings the boards listed", done: "Saved the postings" },

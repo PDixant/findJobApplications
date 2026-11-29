@@ -617,7 +617,10 @@ def build_message(e, sender, unsent=False):
     msg["To"] = email.utils.formataddr((e.get("to_name") or "", e["to"].strip()))
     msg["Subject"] = e["subject"].strip()
     msg["Date"] = email.utils.formatdate(localtime=True)
-    msg["Message-ID"] = email.utils.make_msgid()
+    # With no domain, make_msgid() asks the network for this computer's full name, which can hang
+    # for minutes (it did on every macOS test machine). The sender's own domain needs no lookup.
+    domain = (email.utils.parseaddr(sender or "")[1].rpartition("@")[2] or "pathfinder.local").strip()
+    msg["Message-ID"] = email.utils.make_msgid(domain=domain)
     msg.set_content(e["body"].strip() + "\n")
     if unsent:
         paragraphs = e["body"].strip().split("\n\n")

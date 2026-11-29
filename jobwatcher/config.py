@@ -52,6 +52,11 @@ DEFAULTS = {
         "same_titles_as_jobs": True, "built_queries": True, "my_queries": [], "skipped_queries": [],
         "sites_per_search": 2,
     },
+    # 3b. Companies from open lists of job boards
+    "explore": {"enabled": True, "boards_per_run": 1000, "recheck_days": 60},
+    # 3c. Job feeds that list many companies at once
+    "feeds": {"adzuna": True, "adzuna_countries": ["ca"], "adzuna_searches_per_run": 10,
+              "jobicy": True, "jobicy_geo": "canada,usa", "weworkremotely": True, "hackernews": True},
     # 4. Companies' own careers websites
     "career_sites": {"enabled": True, "max_new_pages_per_site": 15},
     # 5. Tracker and timing
@@ -79,6 +84,7 @@ DEFAULTS = {
     # 6. Advanced
     "postings_db": "postings.db",
     "all_postings_csv": "all_postings.csv",
+    "all_postings_hours": 24,
     "request_delay_seconds": 0,
     "host_min_interval_seconds": {},
     "website_seconds_between_requests": 1.0,
@@ -105,6 +111,8 @@ CONFIG_LAYOUT = {
              "too_many_years": "too_many_years"},
     "places": {"skip": "locations_exclude", "region": "regions"},
     "search": {k: ("search", k) for k in DEFAULTS["search"]},
+    "explore": {k: ("explore", k) for k in DEFAULTS["explore"]},
+    "feeds": {k: ("feeds", k) for k in DEFAULTS["feeds"]},
     "career_sites": {"enabled": ("career_sites", "enabled"),
                      "new_pages_per_site_per_run": ("career_sites", "max_new_pages_per_site")},
     "tracker": {"tracker_file": "excel_file", "companies_file": "companies_file",
@@ -133,7 +141,8 @@ CONFIG_LAYOUT = {
                  "request_delay_seconds": "request_delay_seconds",
                  "site_seconds_between_requests": "host_min_interval_seconds",
                  "website_seconds_between_requests": "website_seconds_between_requests",
-                 "postings_db": "postings_db", "all_postings_csv": "all_postings_csv"},
+                 "postings_db": "postings_db", "all_postings_csv": "all_postings_csv",
+                 "all_postings_hours": "all_postings_hours"},
 }
 
 
@@ -216,7 +225,7 @@ def _from_json(doc):
     """The older flat config.json still works."""
     cfg = json.loads(json.dumps(DEFAULTS))
     for key, value in doc.items():
-        if key in ("search", "career_sites", "outreach") and isinstance(value, dict):
+        if key in ("search", "career_sites", "outreach", "explore", "feeds") and isinstance(value, dict):
             cfg[key].update(value)
         else:
             cfg[key] = value
@@ -711,7 +720,8 @@ def summarize_config(cfg):
 
 SEARCH_SITES = {"ashby": "jobs.ashbyhq.com", "greenhouse": "greenhouse.io", "lever": "jobs.lever.co",
                 "workable": "apply.workable.com", "smartrecruiters": "jobs.smartrecruiters.com",
-                "workday": "myworkdayjobs.com"}
+                "workday": "myworkdayjobs.com", "gem": "jobs.gem.com", "rippling": "ats.rippling.com",
+                "breezy": "breezy.hr", "bamboohr": "bamboohr.com"}
 SEARCH_KEYS = {"serper": "SERPER_API_KEY", "brave": "BRAVE_API_KEY", "serpapi": "SERPAPI_API_KEY"}
 SEARCH_PAGE_SIZE = {"serper": 10, "brave": 20, "serpapi": 10}
 # look_back -> (Google tbs value, Brave freshness value)

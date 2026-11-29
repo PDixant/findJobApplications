@@ -28,12 +28,20 @@ def test_board_from_url():
         "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/jobs": ("workday", "https://acme.wd1.myworkdayjobs.com/Careers"),
         "//boards.greenhouse.io/acme": ("greenhouse", "acme"),
         "https:\\/\\/jobs.lever.co\\/acme": ("lever", "acme"),
+        "https://jobs.gem.com/nominal/37c9854b": ("gem", "nominal"),
+        "https://api.gem.com/job_board/v0/nominal/job_posts/": ("gem", "nominal"),
+        "https://soundstripe.bamboohr.com/careers/168": ("bamboohr", "soundstripe"),
+        "https://rhynocare.breezy.hr/p/5a3b663b95ce-cook": ("breezy", "rhynocare"),
+        "https://ats.rippling.com/swag/jobs/84d388b6": ("rippling", "swag"),
+        "https://ats.rippling.com/de-DE/swag/jobs": ("rippling", "swag"),
+        "https://api.rippling.com/platform/api/ats/v1/board/swag/jobs": ("rippling", "swag"),
     }
     for url, want in cases.items():
         assert jw.board_from_url(url) == want, (url, jw.board_from_url(url))
     for url in ["https://www.greenhouse.io/careers", "https://jobs.ashbyhq.com/", "https://boards.greenhouse.io/embed/job_app",
                 "https://www.workable.com/assets/embed.js", "https://linkedin.com/jobs/view/1", "",
-                "https://myworkdayjobs.com/x", "https://jobs.lever.co/"]:
+                "https://myworkdayjobs.com/x", "https://jobs.lever.co/", "https://www.bamboohr.com/pricing",
+                "https://app.breezy.hr/signin", "https://www.rippling.com/recruiting", "https://www.gem.com/ats"]:
         assert jw.board_from_url(url) is None, url
 
 def test_board_key_and_query():
@@ -820,3 +828,206 @@ def test_nominations_are_jobs_that_missed_by_one_soft_check(tmp_path):
     assert got["years"]["kind"] == "years" and "8+ years" in got["years"]["why"] and "you set 5" in got["years"]["why"]
     assert not find_nominations(store, {"remote", "noplace", "skills", "years"}, rules, now)  # already tracked
     store.close()
+
+
+def test_an_email_never_waits_on_a_network_name_lookup(monkeypatch):
+    """make_msgid() without a domain asks the network for this computer's name, which hung every
+    macOS test machine; the Message-ID now uses the sender's domain."""
+    import socket
+    import outreach
+
+    def no_lookups(*a, **k):
+        raise AssertionError("looked up a host name")
+    monkeypatch.setattr(socket, "getfqdn", no_lookups)
+    e = {"to": "rita@maple.example", "subject": "Hello", "body": "Hi Rita"}
+    assert outreach.build_message(e, "Sam <sam@example.com>")["Message-ID"].endswith("@example.com>")
+    assert outreach.build_message(e, "", unsent=True)["Message-ID"].endswith("@pathfinder.local>")
+
+
+def test_all_postings_csv_keeps_only_the_last_day(tmp_path):
+    from jobwatcher.store import PostingStore
+    now = dt.datetime(2026, 11, 29, 12, tzinfo=dt.timezone.utc)
+    store = PostingStore(tmp_path / "p.db")
+    for key, hours_ago in (("old", 30), ("new", 3)):
+        store.save_board("greenhouse:a", "A", "greenhouse",
+                         [{"key": key, "title": key, "url": "u", "locations": []}],
+                         now - dt.timedelta(hours=hours_ago), complete=False, first_time=False)
+    store.export_csv(tmp_path / "day.csv", set(), now=now)
+    store.export_csv(tmp_path / "all.csv", set(), hours=0, now=now)
+    store.close()
+    day = (tmp_path / "day.csv").read_text(encoding="utf-8-sig")
+    assert ",new," in day and ",old," not in day
+    assert ",old," in (tmp_path / "all.csv").read_text(encoding="utf-8-sig")
+
+
+def test_gem_bamboohr_breezy_and_rippling_boards(monkeypatch):
+    """The four newer boards, from the response shapes their public feeds return."""
+    from jobwatcher import boards
+    feeds = {
+        "https://api.gem.com/job_board/v0/nominal/job_posts/": [{
+            "id": "g1", "title": "Frontend Engineer", "absolute_url": "https://jobs.gem.com/nominal/g1",
+            "content_plain": "React and TypeScript", "first_published_at": "2026-11-28T10:00:00Z",
+            "location": {"name": "Toronto, Canada"}, "location_type": "remote",
+            "offices": [{"name": "Toronto", "location": {"name": "Toronto, Canada"}}]}],
+        "https://acme.bamboohr.com/careers/list": {"meta": {"totalCount": 1}, "result": [{
+            "id": "168", "jobOpeningName": "Full Stack Developer", "isRemote": None, "locationType": "1",
+            "atsLocation": {"country": "Canada", "state": None, "province": "Ontario", "city": "Toronto"}}]},
+        "https://acme.bamboohr.com/careers/168/detail": {"result": {"jobOpening": {
+            "description": "<p>Node and React</p>", "datePosted": "2026-11-27"}}},
+        "https://acme.breezy.hr/json": [{
+            "id": "b1", "name": "Web Developer", "url": "https://acme.breezy.hr/p/b1-web-developer",
+            "published_date": "2026-11-28T00:00:00.673Z",
+            "location": {"name": "Vancouver, BC", "country": {"name": "Canada"}, "is_remote": False},
+            "locations": [{"name": "Vancouver, BC", "country": {"name": "Canada"}, "is_remote": False}]}],
+        "https://api.rippling.com/platform/api/ats/v1/board/swag/jobs": [
+            {"uuid": "r1", "name": "Software Engineer", "url": "https://ats.rippling.com/swag/jobs/r1",
+             "workLocation": {"label": "Toronto, ON"}},
+            {"uuid": "r1", "name": "Software Engineer", "url": "https://ats.rippling.com/swag/jobs/r1",
+             "workLocation": {"label": "Vancouver, BC"}}],
+    }
+    monkeypatch.setattr(boards, "get_json", lambda url, params=None: feeds.get(url))
+    pages = []
+    monkeypatch.setattr(boards, "_page_detail", lambda url: pages.append(url) or {"text": "React"})
+
+    gem = boards.fetch_gem("nominal")["jobs"][0]
+    assert gem["key"] == "gem:nominal:g1" and gem["text"] == "React and TypeScript"
+    assert gem["locations"] == ["Toronto, Canada", "Remote Toronto, Canada"]
+    assert gem["posted"].day == 28
+
+    bamboo = boards.fetch_bamboohr("Acme")["jobs"][0]
+    assert bamboo["url"] == "https://acme.bamboohr.com/careers/168"
+    assert bamboo["locations"] == ["Toronto, Ontario, Canada", "Remote Canada"] and bamboo["text"] is None
+    detail = bamboo["load_detail"]()
+    assert detail["text"] == "Node and React" and detail["posted"].day == 27
+
+    breezy = boards.fetch_breezy("acme")["jobs"][0]
+    assert breezy["locations"] == ["Vancouver, BC, Canada"] and breezy["posted"].day == 28
+
+    rip = boards.fetch_rippling("swag")["jobs"]
+    assert len(rip) == 1 and rip[0]["locations"] == ["Toronto, ON", "Vancouver, BC"]  # one job, two places
+    assert rip[0]["load_detail"] is not None
+
+    for missing in (boards.fetch_gem("nope"), boards.fetch_bamboohr("nope"), boards.fetch_breezy("nope"),
+                    boards.fetch_rippling("nope"), boards.fetch_bamboohr("bad/slug")):
+        assert missing is None
+
+
+def test_new_boards_are_guessed_only_when_the_company_names_them(monkeypatch):
+    from jobwatcher import boards
+    tried = []
+    for name in ("gem", "bamboohr", "breezy", "rippling", "greenhouse", "ashby", "lever",
+                 "smartrecruiters", "workable"):
+        monkeypatch.setitem(boards.FETCHERS, name, lambda slug, host=None, auto=False, n=name: tried.append(n))
+    boards.load_company("Acme", {})
+    assert not set(tried) & set(boards.HINT_ONLY)
+    tried.clear()
+    boards.load_company("Acme", {}, only=boards.ATS_HINTS["breezy"])
+    assert set(tried) == {"breezy"}
+
+
+def test_job_feeds_are_saved_and_credited(tmp_path, monkeypatch):
+    """Adzuna, Jobicy, We Work Remotely and Hacker News, from the shapes their feeds return. Each
+    posting keeps the feed's link, is saved under its company, and a feed isn't asked again too soon."""
+    from jobwatcher import feeds, website
+    from jobwatcher.store import PostingStore
+    now = dt.datetime.now(dt.timezone.utc)
+    stamp = now.isoformat()
+    monkeypatch.setenv("ADZUNA_APP_ID", "id-1")
+    monkeypatch.setenv("ADZUNA_APP_KEY", "key-1")
+    asked = []
+
+    def fake_json(url, params=None):
+        asked.append((url, dict(params or {})))
+        if "adzuna" in url:
+            return {"results": [{"id": "a1", "title": "Frontend Developer", "created": stamp,
+                                 "company": {"display_name": "Maple Co"}, "redirect_url": "https://adzuna/a1",
+                                 "location": {"display_name": "Toronto, Ontario", "area": ["Canada", "Ontario", "Toronto"]},
+                                 "description": "React and TypeScript"}]}
+        if "jobicy" in url:
+            return {"jobs": [{"id": 7, "url": "https://jobicy.com/jobs/7", "jobTitle": "Full Stack Engineer",
+                              "companyName": "Remote Inc", "jobGeo": "Canada, USA", "pubDate": stamp,
+                              "jobDescription": "<p>Node</p>"}], "hasMore": False}
+        if "search_by_date" in url:
+            return {"hits": [{"title": "Ask HN: Who is hiring? (November 2026)", "objectID": "99",
+                              "created_at": stamp}]}
+        if "items/99" in url:
+            return {"children": [
+                {"id": 1, "author": "a", "created_at": stamp,
+                 "text": "Acme | Senior Frontend Engineer | Remote (Canada) | Full-time<p>We use React."},
+                {"id": 2, "author": None, "text": None}]}
+        return None
+    rss = """<rss><channel><item><title>Glean: Web Developer</title><region>Anywhere in the World</region>
+      <country></country><state></state><description>&lt;p&gt;Vue&lt;/p&gt;</description>
+      <pubDate>Sun, 29 Nov 2026 06:03:03 +0000</pubDate>
+      <link>https://weworkremotely.com/remote-jobs/glean-web-developer</link></item></channel></rss>"""
+    monkeypatch.setattr(feeds, "get_json", fake_json)
+    monkeypatch.setattr(website, "get_page", lambda url, **k: (url, rss))
+    cfg = jw.load_config()
+    cfg["feeds"] = {**cfg["feeds"], "adzuna": True, "jobicy": True, "weworkremotely": True, "hackernews": True,
+                    "adzuna_countries": ["ca"], "adzuna_searches_per_run": 1}
+    cfg["titles_include"] = ["Frontend", "Full Stack"]
+    state = {}
+    store = PostingStore(tmp_path / "p.db")
+    counts = feeds.read_feeds(cfg, state, store, now)
+    assert counts == {"adzuna": 1, "jobicy": 1, "weworkremotely": 3, "hackernews": 1}  # three WWR categories
+    rows = {r["key"]: r for r in store.db.execute("SELECT key, company, provider, url, locations, baseline FROM postings")}
+    assert rows["adzuna:a1"]["company"] == "Maple Co" and rows["adzuna:a1"]["url"] == "https://adzuna/a1"
+    assert rows["jobicy:7"]["locations"] == '["Remote - Canada, USA"]'
+    assert rows["weworkremotely:glean-web-developer"]["company"] == "Glean"
+    assert rows["hackernews:1"]["company"] == "Acme" and "Remote (Canada)" in rows["hackernews:1"]["locations"]
+    assert all(r["baseline"] == 0 for r in rows.values())  # feed postings can all become matches
+    adz = [p for u, p in asked if "adzuna" in u][0]
+    assert adz["what_phrase"] == "Frontend" and state["feeds"]["adzuna"]["adzuna_next"] == 1  # Full Stack next time
+    asked.clear()
+    assert set(feeds.read_feeds(cfg, state, store, now + dt.timedelta(minutes=5))) == {"adzuna"}  # others wait
+    assert [p["what_phrase"] for u, p in asked if "adzuna" in u] == ["Full Stack"]
+    store.close()
+
+
+def test_adzuna_waits_for_your_keys(tmp_path, monkeypatch):
+    from jobwatcher import feeds
+    from jobwatcher.store import PostingStore
+    monkeypatch.delenv("ADZUNA_APP_ID", raising=False)
+    monkeypatch.setattr(feeds, "get_json", lambda *a, **k: pytest.fail("asked Adzuna without keys"))
+    cfg = jw.load_config()
+    cfg["feeds"] = {**cfg["feeds"], "adzuna": True, "jobicy": False, "weworkremotely": False, "hackernews": False}
+    state = {}
+    store = PostingStore(tmp_path / "p.db")
+    assert feeds.read_feeds(cfg, state, store, dt.datetime.now(dt.timezone.utc)) == {}
+    assert "Keys" in state["feeds"]["adzuna"]["skipped"]
+    store.close()
+
+
+def test_open_company_list_keeps_only_boards_with_jobs_for_you(tmp_path, monkeypatch):
+    from jobwatcher import boards
+    from jobwatcher import openlists as explore
+    from jobwatcher.filters import Rules
+    monkeypatch.setattr(explore, "BASE", tmp_path)
+    listing = {"boards": {"greenhouse": ["near", "far", "watched"], "lever": ["closeby"], "personio": ["eu"]}}
+    monkeypatch.setattr(explore, "get_json", lambda url, params=None: listing)
+    jobs = {"near": [{"title": "Frontend Engineer", "locations": ["Vancouver, BC"]}],
+            "far": [{"title": "Frontend Engineer", "locations": ["Berlin"]}],
+            "closeby": [{"title": "Sales Lead", "locations": ["Vancouver, BC"]}]}
+    read = []
+
+    def fetcher(slug, host=None, auto=False):
+        read.append(slug)
+        return {"slug": slug, "jobs": jobs[slug]}
+    for name in ("greenhouse", "lever"):
+        monkeypatch.setitem(boards.FETCHERS, name, fetcher)
+    cfg = jw.load_config()
+    cfg["explore"] = {"enabled": True, "boards_per_run": 10, "recheck_days": 60}
+    cfg["parallel_requests"] = 2
+    rules = Rules({**cfg, "titles_include": ["Frontend"], "titles_exclude": [],
+                   "regions": [{"name": "BC", "match": ["Vancouver", "BC"]}]})
+    rows = [{"company": "Watched", "board": "greenhouse", "slug": "watched"}]
+    state = {}
+    now = dt.datetime(2026, 11, 29, 12, tzinfo=dt.timezone.utc)
+    assert explore.explore(cfg, state, rows, rules, now) is True
+    assert sorted(read) == ["closeby", "far", "near"]  # the watched board and Personio are not read
+    assert [(r["board"], r["slug"], r["region"]) for r in rows[1:]] == [("greenhouse", "near", "From open company lists")]
+    assert (tmp_path / explore.LIST_FILE).exists()
+    read.clear()
+    assert explore.explore(cfg, state, rows, rules, now + dt.timedelta(days=1)) is False
+    assert read == []  # checked boards wait 60 days
+    assert explore.progress(state, cfg)["checked"] == 3

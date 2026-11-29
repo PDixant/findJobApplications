@@ -13,7 +13,7 @@ Everything in detail. New here? Start with the [README](../README.md).
 ## How it finds jobs
 
 - **Every company, every run.** Each company's job board is read through its public feed, usually in one request. For a company whose board isn't known yet, Pathfinder reads its careers page, which usually names the board.
-- **Two lists.** Every open posting is saved in `postings.db` (and `all_postings.csv` for Excel; set `all_postings_csv = ""` under `[advanced]` to stop writing it). Only postings that pass your filters become your **matches**. Filtering happens on your computer, so after changing a filter, **Re-filter saved postings** (offered right after you save, and under **Other ways to run**) applies it instantly without asking any website again.
+- **Two lists.** Every open posting is saved in `postings.db` (and `all_postings.csv` for Excel, which lists only postings first seen in the last 24 hours, or since the run before if that was longer ago, so it stays small; change that with `all_postings_hours` under `[advanced]`, or set `all_postings_csv = ""` to stop writing it). Only postings that pass your filters become your **matches**. Filtering happens on your computer, so after changing a filter, **Re-filter saved postings** (offered right after you save, and under **Other ways to run**) applies it instantly without asking any website again.
 - **Nominations.** **Jobs → Nominations** lists jobs from the last week with one of your titles that missed being a match on exactly one soft check: listed as remote or with no place (so not in one of your regions), a description naming none of your skills, or asking for up to two more years than you set. Each says why it was held back. **Add to my matches** puts it in your tracker; **Not for me** hides it for good. Places you skip, titles you skip and bigger gaps are never nominated.
 - **Why it's here.** Open any match to see which of your titles, regions and skills it matched, so you can tune your filters.
 - **One run at a time.** A second run, from the app or a terminal, waits its turn.
@@ -70,6 +70,25 @@ Every result links to a company's job board, so new companies are added and read
 > [!IMPORTANT]
 > Each search reads up to **Pages per search** result pages, so a run uses about *searches × pages* queries. 3 pages is plenty. **Monthly search limit** is a hard stop.
 
+### Open company lists
+
+Most jobs you see on LinkedIn were posted there by the company's own job board (Greenhouse, Ashby, Lever and so on). When Pathfinder misses one, it's almost always because it isn't watching that company yet. So besides web search, Pathfinder works through a public list of about 15,000 companies' job boards ([jayraj0975/public-ats-job-feeds](https://github.com/jayraj0975/public-ats-job-feeds), checked live by its author): Greenhouse, Ashby, Lever, BambooHR and Breezy boards.
+
+Each run reads the next 1,000 boards once and adds a company only if it has an open job with one of your titles in one of your regions. The rest are looked at again after 60 days, since hiring moves. The list is downloaded once a week to `open_company_list.json`. No key is needed. **Companies** shows how far through the list you are. Change the batch size or turn it off under **Settings → Finding companies → Open company lists**. The list's data comes from the Open Jobs registry and the moonie0201 ATS Directory (both CC0) and Deriverge's companies-using-Ashby data (CC BY 4.0).
+
+### Job feeds
+
+Some sites list many companies' jobs at once. Pathfinder reads these as well, and your filters decide what becomes a match, exactly as for the job boards. Each posting links to the feed's own page, and that's where you open it.
+
+| Feed | What it adds | How often | Needs |
+|---|---|---|---|
+| **[Adzuna](https://developer.adzuna.com)** | A job search across many sites, one search per job title and country, taking turns through your titles (10 a run) | Every run | Free app ID and key: sign up, then paste both under **Settings → Keys** |
+| **[Jobicy](https://jobicy.com)** | Remote jobs open to the places you set (`canada,usa`) | At most once an hour | Nothing |
+| **[We Work Remotely](https://weworkremotely.com)** | Remote full-stack, front-end and back-end jobs | Every 3 hours | Nothing |
+| **[Hacker News: Who is hiring?](https://news.ycombinator.com/submitted?id=whoishiring)** | This month's thread, one posting per company's comment | Once a day | Nothing |
+
+Adzuna's descriptions are short snippets, so a job can miss your stack keywords there and show up under **Nominations** instead. A feed posting it hasn't listed for 14 days counts as closed. Turn each feed on or off under **Settings → Finding companies → Job feeds**.
+
 ## Your company list
 
 About 970 companies to start, in `my_companies.csv` (yours, made from the shared `companies.csv`). Add more in **Companies → Add companies** by pasting any job link, or by importing a spreadsheet with a Company column. Each company gets a 0 to 100 "worth applying" score from its stock, growth, funding and recent layoffs.
@@ -81,13 +100,13 @@ About 970 companies to start, in `my_companies.csv` (yours, made from the shared
 | Column | Meaning |
 |---|---|
 | `priority`, `region`, `hubs` | Sort order, its region and every place it has offices |
-| `board`, `slug` | Its job board (`greenhouse`, `ashby`, `lever`, `workday`, `smartrecruiters`, `workable`, `auto` to detect it, or `website`) and its ID there |
+| `board`, `slug` | Its job board (`greenhouse`, `ashby`, `lever`, `workday`, `smartrecruiters`, `workable`, `gem`, `bamboohr`, `breezy`, `rippling`, `auto` to detect it, or `website`) and its ID there |
 | `careers_url`, `domain` | Its careers page and email domain |
 | `type`, `ticker`, `stage`, `last_raise`, `layoffs_12m` | Used for the score |
 | `enabled` | `no` stops watching it without deleting the row |
 | `score`, `tier`, `status`, `verified` | Filled in for you. `score` is the **company signal**: a rough 0 to 100 read of public facts (share price, revenue growth, margin and size for public companies; funding stage and last raise for private ones; lower after layoffs). It is not advice on whether to apply. |
 
-Board IDs by hand: `job-boards.greenhouse.io/acme` is greenhouse `acme`, `jobs.lever.co/acme` is lever `acme`, and for Workday paste the whole careers URL. Not sure? Use `auto`.
+Board IDs by hand: `job-boards.greenhouse.io/acme` is greenhouse `acme`, `jobs.lever.co/acme` is lever `acme`, `jobs.gem.com/acme` is gem `acme`, `ats.rippling.com/acme/jobs` is rippling `acme`, `acme.bamboohr.com` is bamboohr `acme`, `acme.breezy.hr` is breezy `acme`, and for Workday paste the whole careers URL. Not sure? Use `auto`: a careers page that links to any of these is recognised. Gem, BambooHR, Breezy and Rippling names are guessed only for companies whose board is set to them, to keep requests low.
 
 </details>
 
@@ -185,7 +204,9 @@ Pathfinder has no server or account of its own: your settings, jobs, tracker, re
 | **Gmail** | Only when you press **Gmail draft** | That email and its attached resume, saved to your own Drafts folder | Optional |
 | **[ntfy](https://ntfy.sh)** | When a run finds new matches, if you set a topic | Each new match's company, title, region and link | Optional |
 | **Yahoo Finance** (through `yfinance`) | **Refresh signals**, about once a week | The stock tickers in your company list | Optional extra |
-| **GitHub** | A few times a day, and when you update | A request for the newest version. Nothing about you. | Built in |
+| **GitHub** | A few times a day, when you update, and once a week for the open company list | A request for the newest version or the list. Nothing about you. | Built in |
+| **Adzuna** | Each run, if you add its keys | Your job titles and country codes, with your Adzuna keys | Optional |
+| **Jobicy**, **We Work Remotely**, **Hacker News** (through Algolia's search) | A few times a day | Requests for their public job lists. Nothing about you. | On by default; turn off in Settings |
 
 Each provider keeps and handles what it receives under its own terms; read them before you add its key. Pathfinder shows a short notice the first time it would send anything to Claude.
 
@@ -241,7 +262,7 @@ Your own files are listed in `.gitignore`, so they never reach GitHub and update
 | `.env` | Keys, only if your computer has no password store, or you keep them in a file yourself | No |
 | `about_me.md`, `resume.pdf`, `resume.tex`, `resume_rules.md`, `resumes/` | You, your resumes and your tailoring rules | No |
 | `outreach/` | Email drafts and the contacts cache | No |
-| `postings.db`, `job_tracker.xlsx`, `all_postings.csv`, `job_watcher_state.json`, `job_watcher.log` | Saved postings, your tracker, run history and the log | No |
+| `postings.db`, `job_tracker.xlsx`, `all_postings.csv`, `job_watcher_state.json`, `job_watcher.log`, `open_company_list.json` | Saved postings, your tracker, run history and the log | No |
 
 > [!NOTE]
 > `job_tracker.xlsx` is a read-only copy of your matches for Excel. Edit statuses and notes in the app.
