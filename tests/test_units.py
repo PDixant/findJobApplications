@@ -1105,7 +1105,8 @@ def test_a_slow_site_or_another_orgs_board_never_spoils_a_lookup(monkeypatch):
     results = {
         "Simon Fraser University": [("https://job-boards.greenhouse.io/hillel", "Hillel at Simon Fraser University")],
         "Vancity": [],
-        "Copperleaf": [("https://jobs.smartrecruiters.com/IFS1", "Copperleaf - Software Developer")],
+        "Copperleaf": [("https://jobs.smartrecruiters.com/IFS1", "Copperleaf - Software Developer"),
+                       ("https://jobs.lever.co/copperleaf", "Jobs at Copperleaf")],
     }
     monkeypatch.setattr(discovery, "search_page",
                         lambda provider, key, query, page, look_back, country="":
@@ -1124,7 +1125,8 @@ def test_a_slow_site_or_another_orgs_board_never_spoils_a_lookup(monkeypatch):
     by = {r["company"]: r for r in rows}
     assert by["Simon Fraser University"]["board"] == "website"
     assert by["Vancity"]["board"] == "website" and state["missing_boards"]["Vancity"]["looked_up"]
-    assert (by["Copperleaf"]["board"], by["Copperleaf"]["slug"]) == ("smartrecruiters", "IFS1")
+    # a title naming the company isn't enough (IFS's board); the board's own name has to be the company's
+    assert (by["Copperleaf"]["board"], by["Copperleaf"]["slug"]) == ("lever", "copperleaf")
 
 
 def test_postings_from_removed_feeds_are_cleared(tmp_path):
@@ -1171,3 +1173,114 @@ def test_a_paused_board_keeps_its_last_result_for_the_no_board_list():
     rows = [{"company": "Quiet Co", "board": "website", "careers_url": "https://quiet.co/careers", "enabled": "yes"}]
     state = {"companies": {"Quiet Co": {"result": "RETRY", "before": "NO JOBS READ"}}}
     assert [m["reason"] for m in companies_without_boards(rows, state)] == ["no_jobs"]
+
+
+class _Robots:
+    def can_fetch(self, *a):
+        return True
+
+    def site_maps(self):
+        return None
+
+
+def _site(monkeypatch, pages):
+    """Serve fake web pages to the careers-site reader."""
+    from jobwatcher import website
+    asked = []
+
+    def get_page(url, **k):
+        asked.append(url)
+        return (url, pages[url]) if url in pages else None
+    monkeypatch.setattr(website, "get_page", get_page)
+    monkeypatch.setattr(website, "robots_allow", lambda url: True)
+    monkeypatch.setattr(website, "robots_for", lambda url: _Robots())
+    monkeypatch.setitem(jw.SETTINGS, "rules",
+                        type("Rules", (), {"title_ok": staticmethod(lambda t: "developer" in t.lower())})())
+    jw.SETTINGS.setdefault("website_pages", {})
+    jw.SETTINGS.setdefault("window_days", 2)
+    jw.SETTINGS.setdefault("site_pages_per_run", 5)
+    return website, asked
+
+
+def test_adp_workforce_now_careers_pages_are_read(monkeypatch):
+    from jobwatcher import systems
+    cid = "b9e0fa4e-f2f2-46b4-b31f-3d2628413887"
+    careers = (f"https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid={cid}"
+               "&ccId=19000101_000001&lang=en_CA&selectedMenuKey=CareerCenter")
+    calls = []
+
+    def fake_json(url, params=None):
+        calls.append((url, dict(params or {})))
+        if url == systems.ADP_API:
+            return {"jobRequisitions": [{
+                "itemID": "9201923198112_199", "requisitionTitle": "Full Stack Developer",
+                "postDate": "2026-11-27T07:50:00",
+                "requisitionLocations": [{"nameCode": {"shortName": "Vancouver HQ, Vancouver, BC, CA"},
+                                          "address": {"cityName": "Vancouver",
+                                                      "countrySubdivisionLevel1": {"codeValue": "BC"},
+                                                      "country": {"codeValue": "CA"}}}]}],
+                "meta": {"startSequence": 1, "totalNumber": 1}}
+        if url.endswith("/9201923198112_199"):
+            return {"itemID": "9201923198112_199", "requisitionDescription": "<p>React and Node</p>"}
+        return None
+    monkeypatch.setattr(systems, "get_json", fake_json)
+    found = systems.detect(careers, careers, "")
+    assert found == ("adp", {"cid": cid, "cc": "19000101_000001", "lang": "en_CA"})
+    res = systems.read(*found, careers)
+    job = res["jobs"][0]
+    assert job["title"] == "Full Stack Developer" and job["locations"][0] == "Vancouver, BC, CA"
+    assert job["posted"].day == 27 and job["url"].endswith("&jobId=9201923198112_199")
+    assert calls[0][1]["$top"] == 100 and calls[0][1]["cid"] == cid
+    assert job["load_detail"]() == {"text": "React and Node"}
+    # an ADP link inside a company's own careers page is found too
+    page = f'<a href="{careers.replace("&", "&amp;")}">See openings</a>'
+    assert systems.detect("https://freshprep.ca/careers", "https://freshprep.ca/careers", page)[0] == "adp"
+
+
+def test_a_careers_page_is_followed_to_its_job_search(monkeypatch):
+    """A landing page with a 'Search jobs' button: the reader goes one step to where the jobs are."""
+    website, asked = _site(monkeypatch, {
+        "https://acme.example/careers": '<a href="/about">About</a> <a href="https://jobs.acme.example/search-jobs">Search jobs</a>',
+        "https://jobs.acme.example/search-jobs": '<script type="application/ld+json">{"@type": "JobPosting", '
+            '"title": "Frontend Developer", "url": "https://jobs.acme.example/job/123", "datePosted": "2026-11-28",'
+            ' "jobLocation": {"address": {"addressLocality": "Vancouver"}}}</script>',
+    })
+    res = website.fetch_website("https://acme.example/careers")
+    assert [j["title"] for j in res["jobs"]] == ["Frontend Developer"]
+    assert "linked from the careers page" in res["note"]
+    assert asked[:2] == ["https://acme.example/careers", "https://jobs.acme.example/search-jobs"]
+
+
+def test_a_javascript_careers_page_uses_its_sitemap_and_names_its_system(monkeypatch):
+    nav = " ".join(f'<a href="/careers/team-{i}-area-{i}">Team</a>' for i in range(4))  # job-like nav links
+    website, asked = _site(monkeypatch, {
+        "https://careers.bigco.example/us/en": f'<img src="https://cdn.phenompeople.com/x.png"> {nav}',
+    })
+    res = website.fetch_website("https://careers.bigco.example/us/en")
+    assert "https://careers.bigco.example/sitemap.xml" in asked  # tried even with a few job-like links
+    assert res["system"] == "Phenom" and "runs on Phenom" in res["note"]
+
+
+def test_boards_and_pages_found_by_search_must_be_the_companys_own():
+    """From a real lookup: each of these was attached to the wrong company before."""
+    from jobwatcher.discovery import board_fits_company as fits, looks_like_company_site as site
+    wrong = [("greenhouse", "doordashindia", "DoorDash"), ("rippling", "citadel-aviation", "Citadel"),
+             ("workday", "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite", "Applied Systems"),
+             ("workable", "onset", "Procore"), ("greenhouse", "hillel", "Simon Fraser University"),
+             ("workday", "https://progleasing.wd5.myworkdayjobs.com/ProgLeasingCareers", "Progressive")]
+    right = [("workday", "https://osv-chegg.wd5.myworkdayjobs.com/Chegg", "Chegg"), ("greenhouse", "datavant2", "Datavant"),
+             ("workday", "https://levistraussandco.wd5.myworkdayjobs.com/External", "Levi Strauss"),
+             ("ashby", "hims-and-hers", "Hims & Hers"), ("greenhouse", "animallogic", "Animal Logic Vancouver"),
+             ("workday", "https://medtronic.wd1.myworkdayjobs.com/medtroniccareers", "Medtronic")]
+    assert not any(fits(p, s, "", c) for p, s, c in wrong)
+    assert all(fits(p, s, "", c) for p, s, c in right)
+    assert not site("https://www.howies.com/employment.html", "Howie")
+    assert not site("https://coinsquare.com/en-ca/learn/careers-how-to-break-into", "Coinsquare")
+    assert not site("https://jobgether.com/", "Jobgether")
+    assert site("https://careers.celestica.com/", "Celestica") and site("https://www.helcim.com/careers/", "Helcim")
+
+
+def test_open_list_skips_demo_and_test_boards():
+    from jobwatcher.openlists import TEST_BOARD
+    assert TEST_BOARD.search("blankexampleinstance") and TEST_BOARD.search("acme-sandbox") and TEST_BOARD.search("test")
+    assert not any(TEST_BOARD.search(s) for s in ("contest", "latest", "attestiv", "demofy"))

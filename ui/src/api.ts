@@ -194,6 +194,7 @@ export type Company = {
   slug: string;
   careers_url: string;
   home_page: string;
+  system: string;
   domain: string;
   ats: string;
   hubs: string;

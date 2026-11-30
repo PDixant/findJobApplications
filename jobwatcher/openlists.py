@@ -62,6 +62,10 @@ def load_list(state, now):
     return out
 
 
+# Boards a job system keeps for demos and tests, not a real company: "blankexampleinstance", "acme-sandbox".
+TEST_BOARD = re.compile(r"example|sandbox|dummy|staging|^(demo|test)([-_]|$)|[-_](demo|test)$", re.I)
+
+
 def worth_keeping(rules, jobs):
     """True when the board has an open job with one of your titles in one of your regions."""
     for j in jobs:
@@ -89,7 +93,7 @@ def explore(cfg, state, rows, rules, now):
     for provider, slug in boards:
         k = f"{provider}:{slug.lower()}"
         last = checked.get(k)
-        if board_key(provider, slug) in watched:
+        if board_key(provider, slug) in watched or TEST_BOARD.search(slug):
             continue
         if last and now - dt.datetime.fromisoformat(last).replace(tzinfo=dt.timezone.utc) < again:
             continue
@@ -116,8 +120,15 @@ def explore(cfg, state, rows, rules, now):
 
     log.info("Open company list: checking %d of %d boards for jobs in your places...", len(todo), len(boards))
     found, read_count, today = [], 0, now.astimezone().date().isoformat()
+    started = last_note = time.monotonic()
     with ThreadPoolExecutor(max_workers=max(1, int(cfg.get("parallel_requests", 8)))) as pool:
-        for (provider, slug), res, outcome in pool.map(read, todo):
+        for done, ((provider, slug), res, outcome) in enumerate(pool.map(read, todo), 1):
+            if done % 10 == 0 or done == len(todo):
+                emit("step_progress", name="explore", done=done, total=len(todo))
+            if time.monotonic() - last_note >= 30:
+                last_note = time.monotonic()
+                log.info("  ...%d of %d boards checked, %d with jobs for you (%.1f min)", done, len(todo),
+                         len(found), (last_note - started) / 60)
             if outcome == "skipped":
                 continue  # asked to slow down, or the run was stopped: tried next run
             checked[f"{provider}:{slug.lower()}"] = today

@@ -38,7 +38,7 @@ export const FINISHING = ["postings", "filter", "export", "save"];
 export type Step = { id: string; label: string; state: "done" | "doing" | "todo" };
 
 /** The run's steps in order: the ones it has been through, then the ones still to come. */
-export function runSteps(run: Run, seen: string[]): Step[] {
+export function runSteps(run: Run, seen: string[], step: { name: string; done: number; total: number } | null = null): Step[] {
   const tail = run.mode === "refilter" ? ["filter", "export", "save"] : run.mode === "scores" ? ["metrics"]
     : ["boards", "postings", "filter", "export", "save"];
   const shown = (s: string) => s in STEP && (s !== "metrics" || run.mode === "scores");
@@ -50,7 +50,8 @@ export function runSteps(run: Run, seen: string[]): Step[] {
   return order.map((id, i) => ({
     id,
     state: at === -1 ? "todo" : i < at ? "done" : i === at ? "doing" : "todo",
-    label: i < at && id === "boards" && run.total ? `Checked ${n(run.total)} job boards` : i < at ? STEP[id].done : STEP[id].doing,
+    label: i < at && id === "boards" && run.total ? `Checked ${n(run.total)} job boards` : i < at ? STEP[id].done
+      : i === at && step?.name === id && step.total ? `${STEP[id].doing} (${n(step.done)} of ${n(step.total)})` : STEP[id].doing,
   }));
 }
 
@@ -126,7 +127,7 @@ const OTHER_RUNS: { mode: RunMode; label: string; what: string }[] = [
 
 /** The run, low in the side nav on every screen: start one, or see how far it has got and stop it. */
 export function RunControls({ lastRun, busyElsewhere }: { lastRun: string | null; busyElsewhere: boolean }) {
-  const { run, boardsStartedAt, phases } = useLive();
+  const { run, boardsStartedAt, phases, step } = useLive();
   const { start, cancel, busy, checking } = useRunActions();
   const [menu, setMenu] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -136,7 +137,7 @@ export function RunControls({ lastRun, busyElsewhere }: { lastRun: string | null
   if (running) {
     const boards = run.phase === "boards" && run.total ? run.total : 0;
     const finishing = FINISHING.includes(run.phase);
-    const steps = runSteps(run, phases);
+    const steps = runSteps(run, phases, step);
     const at = steps.findIndex((s) => s.state === "doing");
     const note = boards
       ? [`${n(run.done)} of ${n(boards)}`, timeLeft(run.done, boards, boardsStartedAt)].filter(Boolean).join(", ")

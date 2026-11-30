@@ -183,6 +183,7 @@ function CompanyDetails({ c, locked }: { c: Company; locked: boolean }) {
           <div><dt>Home page</dt><dd>{c.home_page ? <External href={c.home_page}>{c.home_page.replace(/^https:\/\//, "").replace(/\/$/, "")}</External>
             : <><span className="quiet">Not known. </span><External href={siteFor(c)}>Search the web</External></>}</dd></div>
           {c.careers_url && <div><dt>Careers page</dt><dd>{blocked ? c.careers_url : <External href={c.careers_url}>{c.careers_url}</External>}</dd></div>}
+          {c.system && <div><dt>Job system</dt><dd>{c.system}</dd></div>}
           <div><dt>Open postings</dt><dd className="num">{c.open ?? "Not read"}</dd></div>
           {c.domain && <div><dt>Email domain</dt><dd>{c.domain}</dd></div>}
           {c.notes && <div><dt>Notes</dt><dd>{c.notes}</dd></div>}

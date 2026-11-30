@@ -358,49 +358,83 @@ def bring_back_search(state, query):
     st.setdefault("scores", {}).pop(query, None)
 
 
+CAREERS_SEGMENT = re.compile(r"^(careers?|jobs?|join(-us|-our-team)?|work-(with|at)-us|workwithus|hiring|"
+                             r"openings|open-positions|opportunities|vacancies|current-openings)(\.html?|\.aspx)?$", re.I)
+NOT_CAREERS = re.compile(r"/(blog|learn|news|article|press|support|help|resources|insights|events)/", re.I)
+
+
 def looks_like_company_site(link, company):
-    host = (urlparse(link).hostname or "").lower()
-    if not host or any(bad in host for bad in NOT_CAREER_SITES):
+    """True when a search result is this company's own careers page: a site named after the company
+    (careers.acme.com, acme.com/careers), at a careers address rather than a blog post or home page."""
+    p = urlparse(link)
+    host = (p.hostname or "").lower()
+    if not host or any(bad in host for bad in NOT_CAREER_SITES) or NOT_CAREERS.search(p.path + "/"):
         return False
-    squashed = norm_name(host)
-    words = [w for w in re.findall(r"[a-z0-9]+", company.lower()) if len(w) >= 3 and w not in
-             {"inc", "ltd", "the", "and", "technologies", "technology", "labs", "software", "systems",
-              "group", "corp", "company", "canada", "global", "digital", "solutions", "health"}]
-    return norm_name(company) in squashed or any(w in squashed for w in words)
+    labels = [x for x in host.split(".") if x not in ("www", "www2")]
+    if len(labels) < 2:
+        return False
+    on_careers_host = labels[0] in ("careers", "career", "jobs", "join", "work")
+    site_label = labels[-2] if len(labels[-1]) <= 3 and len(labels) >= 2 else labels[-1]
+    if len(labels) >= 3 and labels[-2] in ("co", "com", "org", "net", "gc"):
+        site_label = labels[-3]
+    if not _is_name_of(norm_name(site_label), _names_for(company)):
+        return False
+    return on_careers_host or any(CAREERS_SEGMENT.match(seg) for seg in p.path.split("/") if seg)
 
 
-# Job systems a careers page can be built on that Pathfinder can't read (yet). Naming the system
-# tells you why a company has no jobs, and which ones are worth checking by hand.
-OTHER_SYSTEMS = [("Jobvite", "jobvite.com"), ("iCIMS", "icims.com"), ("SAP SuccessFactors", "successfactors"),
-                 ("SAP SuccessFactors", "jobs.sap.com"), ("Taleo", "taleo.net"), ("Phenom", "phenompeople"),
-                 ("Phenom", "phenom.com"), ("ADP", "adp.com"), ("Paylocity", "paylocity.com"),
-                 ("UKG", "ultipro.com"), ("UKG", "ukg.com"), ("Avature", "avature.net"),
-                 ("Dayforce", "dayforcehcm.com"), ("JazzHR", "applytojob.com"), ("Teamtailor", "teamtailor.com"),
-                 ("Personio", "personio."), ("Recruitee", "recruitee.com"), ("Pinpoint", "pinpointhq.com"),
-                 ("Comeet", "comeet."), ("Freshteam", "freshteam.com"), ("Zoho Recruit", "zohorecruit"),
-                 ("Bullhorn", "bullhorn"), ("Jibe", "jibeapply.com"), ("Cornerstone", "csod.com"),
-                 ("Paycom", "paycomonline"), ("BambooHR", "bamboohr.com"), ("Dover", "app.dover.com"),
-                 ("Welcome to the Jungle", "welcometothejungle"), ("Notion page", "notion.site")]
 NAME_ENDINGS = re.compile(r"\b(inc|ltd|llc|corp|corporation|co|company|technologies|technology|labs|hq|group|"
                           r"software|systems|canada|global)\.?$", re.I)
 
 
 def system_on_page(url, html):
     """The job system a careers page uses, by name, when it's one Pathfinder can't read."""
-    hay = f"{url} {(html or '')[:400000]}".lower()
-    return next((name for name, mark in OTHER_SYSTEMS if mark in hay), None)
+    from .systems import system_name
+    return system_name(url, html)
+
+
+# What a company's own board name may add to the company's name: "medtroniccareers", "datavant2",
+# "levistraussandco". Anything else ("doordashindia", "citadel-aviation") is a different board.
+NAME_EXTRAS = {"", "inc", "hq", "jobs", "job", "careers", "career", "careersite", "external", "externalsite",
+               "externalcareers", "externalcareersite", "site", "usa", "us", "ca", "canada", "global", "group",
+               "corp", "co", "andco", "labs", "tech", "technologies", "team", "digital", "io", "ai", "app",
+               "software", "official", "talent", "hiring", "recruiting", "ext", "the", "get", "try", "join", "use"}
+
+
+def _names_for(company):
+    """The company's name, normalised, with and without endings like Labs or Inc, and with & as and."""
+    base = re.sub(r"\(.*?\)", "", company).strip()
+    base = re.sub(r"\s+(vancouver|toronto|ottawa|seattle|montreal|calgary|kelowna|waterloo|bc|na|us|usa|canada|"
+                  r"north america)$", "", base, flags=re.I) or base  # "Animal Logic Vancouver" is Animal Logic
+    names = {norm_name(base), norm_name(base.replace("&", "and"))}
+    short = norm_name(NAME_ENDINGS.sub("", base))
+    if len(short) >= 4:
+        names.add(short)
+    return {n for n in names if n}
+
+
+def _is_name_of(token, names):
+    """True when token is the company's name, maybe with a common word or a number added."""
+    for name in names:
+        if token == name:
+            return True
+        if name in token and len(name) >= 3:
+            rest = token.replace(name, "", 1)
+            if rest.isdigit() or rest in NAME_EXTRAS:
+                return True
+    return False
 
 
 def board_fits_company(provider, slug, title, company):
-    """True when a job board found by search plausibly belongs to this company, so a search for
-    "Acme" can't attach some other company's board."""
-    name, s, t = norm_name(company), norm_name(slug), norm_name(title or "")
-    short = norm_name(NAME_ENDINGS.sub("", company.strip()))
-    # The title only counts when it starts with the company: "Hillel at Simon Fraser University"
-    # mentions SFU, but its board isn't SFU's.
-    return bool(name) and (name in s or (short and len(short) >= 4 and short in s)
-                           or (len(s) >= 4 and s in name) or t.startswith(name)
-                           or (short and len(short) >= 4 and t.startswith(short)))
+    """True when a job board found by search belongs to this company: the board's own name has to
+    be the company's (for Workday, the tenant or the site name). A result's title doesn't count:
+    "Applied Systems Engineer at NVIDIA" isn't Applied Systems' board."""
+    names = _names_for(company)
+    if provider == "workday":
+        p = urlparse(slug if "://" in slug else f"https://{slug}")
+        tokens = [norm_name((p.hostname or "").split(".")[0])] + [norm_name(x) for x in p.path.split("/") if x]
+    else:
+        tokens = [norm_name(slug)]
+    return any(t and _is_name_of(t, names) for t in tokens)
 
 
 # Hosts that are job systems, not a company's own site: no home page can be worked out from them.
@@ -442,8 +476,9 @@ def companies_without_boards(rows, state):
         if not why:
             continue
         info = looked.get(r["company"], {})
+        system = info.get("system") or ((state.get("companies") or {}).get(r["company"]) or {}).get("system", "")
         out.append({"company": r["company"], "region": r.get("region", ""), "priority": r.get("priority", ""),
-                    "reason": why, "why": WHY_TEXT[why], "system": info.get("system", ""),
+                    "reason": why, "why": WHY_TEXT[why], "system": system,
                     "looked_up": info.get("looked_up", ""), "careers_url": r.get("careers_url", ""),
                     "home_page": home_page(r)})
     return sorted(out, key=lambda m: m["company"].lower())
@@ -585,7 +620,8 @@ def find_career_pages(cfg, state, rows, now, all_now=False):
 
     queries = 0
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for r, outcome, searched, failed in pool.map(look_up, todo):
+        for done, (r, outcome, searched, failed) in enumerate(pool.map(look_up, todo), 1):
+            emit("step_progress", name="career_pages", done=done, total=len(todo))
             if failed:
                 log.warning("Board lookup stopped: %s.", failed)
             if not searched:

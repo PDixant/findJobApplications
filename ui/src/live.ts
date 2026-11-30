@@ -12,13 +12,14 @@ type LiveState = {
   boards: Record<string, BoardOutcome>; // company -> what happened to its board, for the run in progress
   boardsStartedAt: number | null; // when this window saw board reading start, for "min left"
   phases: string[]; // the steps this run has been through, in order
+  step: { name: string; done: number; total: number } | null; // how far the current step has got, when it says
   log: string[];
   toasts: Toast[];
   version: number; // bumps when a run ends, so screens refetch
 };
 
 let state: LiveState = {
-  connected: false, run: null, boards: {}, boardsStartedAt: null, phases: [], log: [], toasts: [], version: 0,
+  connected: false, run: null, boards: {}, boardsStartedAt: null, phases: [], step: null, log: [], toasts: [], version: 0,
 };
 const listeners = new Set<() => void>();
 let toastId = 0;
@@ -99,7 +100,7 @@ function handle(m: Message) {
       set({ log: [...state.log, String(m.line)].slice(-600) });
       break;
     case "run_started": {
-      set({ boards: {}, boardsStartedAt: null, phases: [] });
+      set({ boards: {}, boardsStartedAt: null, phases: [], step: null });
       const started = (m.run as Run | null | undefined) ?? null;
       if (!started) {
         refreshRun();
@@ -115,7 +116,11 @@ function handle(m: Message) {
     case "job_changed":
       set({ version: state.version + 1 });
       break;
+    case "step_progress":
+      set({ step: { name: String(m.name), done: Number(m.done), total: Number(m.total) } });
+      break;
     case "phase":
+      set({ step: null });
       if (run) set({ run: { ...run, phase: String(m.name) } });
       if (!state.phases.includes(String(m.name))) set({ phases: [...state.phases, String(m.name)] });
       catchUp();

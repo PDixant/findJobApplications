@@ -93,12 +93,14 @@ const OUTCOME_TONE: Record<BoardOutcome, string> = { read: "ok", missing: "missi
 function RunProgress({ run, boards, since, reading, phases }: {
   run: Run; boards: Record<string, BoardOutcome>; since: number | null; reading: boolean; phases: string[];
 }) {
+  const { step } = useLive();
   if (!reading || !run.total) {
-    // Every other step: a sweep, and the list of steps so you can see where the run is
+    // Every other step: a sweep (or a share, when the step says how far it has got), and the list of steps
+    const share = step && step.name === run.phase && step.total ? step.done / step.total : null;
     return (
       <>
-        <LineProgress share={null} label={phaseText(run)} />
-        <RunSteps steps={runSteps(run, phases)} />
+        <LineProgress share={share} label={phaseText(run)} />
+        <RunSteps steps={runSteps(run, phases, step)} />
         {run.new.length > 0 && <NewSoFar lines={run.new} />}
       </>
     );
