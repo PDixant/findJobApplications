@@ -1,7 +1,8 @@
 """Readers for big employers' own job systems, which load their jobs with JavaScript so the
 careers page itself shows nothing readable: Amazon, Oracle Cloud (Oracle Recruiting), Eightfold
-(Microsoft and others) and iCIMS. The careers-site reader tries these first; when one doesn't
-fit a site, it carries on exactly as before.
+(Microsoft and others), iCIMS and ADP Workforce Now. The careers-site reader tries these first;
+when one doesn't fit a site, it carries on exactly as before. Pages on other systems are named
+(system_name), so you can see why a company's jobs can't be read.
 """
 from __future__ import annotations
 
@@ -10,6 +11,31 @@ from .base import *  # noqa: F401,F403
 ORACLE = re.compile(r"https://([\w.-]+\.oraclecloud\.com)/hcmUI/CandidateExperience/([a-z]{2}(?:-[A-Z]{2})?)/sites/([\w-]+)")
 EIGHTFOLD_DOMAIN = re.compile(r"""["']?domain["']?\s*[:=]\s*["']([a-z0-9.-]+\.[a-z]{2,})["']""", re.I)
 ICIMS = re.compile(r"https://([\w-]+(?:-[\w-]+)*\.icims\.com)", re.I)
+ADP = re.compile(r"https://workforcenow\.adp\.com/mascsr/default/mdf/recruitment/recruitment\.html\?[^\s\"'<>]*", re.I)
+ADP_API = "https://workforcenow.adp.com/mascsr/default/careercenter/public/events/staffing/v1/job-requisitions"
+
+# How to recognise the job system behind a careers page, by a mark in its address or HTML.
+# The first match wins, so the more specific marks come first.
+SYSTEM_MARKS = [
+    ("Workday", "myworkdayjobs.com"), ("Phenom", "phenompeople"), ("Phenom", "cdn.phenom.com"),
+    ("Radancy", "tbcdn.talentbrew.com"), ("Radancy", "talentbrew"), ("Radancy", "radancy"),
+    ("SAP SuccessFactors", "rmkcdn.successfactors.com"), ("SAP SuccessFactors", "successfactors"),
+    ("SAP SuccessFactors", "jobs.sap.com"), ("Avature", "avature.net"), ("Avature", "avature"),
+    ("ADP", "workforcenow.adp.com"), ("ADP", "myjobs.adp.com"), ("iCIMS", "icims.com"), ("Jobvite", "jobvite.com"),
+    ("Taleo", "taleo.net"), ("Oracle", "oraclecloud.com"), ("Eightfold", "eightfold.ai"),
+    ("Paylocity", "paylocity.com"), ("UKG", "ultipro.com"), ("UKG", "ukg.com"), ("Dayforce", "dayforcehcm.com"),
+    ("JazzHR", "applytojob.com"), ("Teamtailor", "teamtailor.com"), ("Personio", "personio."),
+    ("Recruitee", "recruitee.com"), ("Pinpoint", "pinpointhq.com"), ("Comeet", "comeet."),
+    ("Freshteam", "freshteam.com"), ("Zoho Recruit", "zohorecruit"), ("Bullhorn", "bullhorn"),
+    ("Jibe", "jibeapply.com"), ("Cornerstone", "csod.com"), ("Paycom", "paycomonline"),
+    ("Dover", "app.dover.com"), ("Welcome to the Jungle", "welcometothejungle"), ("Notion page", "notion.site"),
+]
+
+
+def system_name(url, html):
+    """The job system a careers page is built on, by name, or None."""
+    hay = f"{url} {(html or '')[:400000]}".lower()
+    return next((name for name, mark in SYSTEM_MARKS if mark in hay), None)
 
 
 def detect(careers, final, html):
@@ -28,6 +54,12 @@ def detect(careers, final, html):
     m = ICIMS.search(final) if host.endswith("icims.com") else ICIMS.search(html or "")
     if m:
         return "icims", {"search": f"https://{m.group(1)}/jobs/search?ss=1&in_iframe=1"}
+    m = ADP.search(final) or ADP.search(html or "")
+    if m:
+        q = parse_qs(urlparse(html_lib_unescape(m.group(0))).query)
+        if q.get("cid"):
+            return "adp", {"cid": q["cid"][0], "cc": (q.get("ccId") or ["19000101_000001"])[0],
+                           "lang": (q.get("lang") or ["en_US"])[0]}
     return None
 
 
@@ -40,6 +72,8 @@ def read(name, info, careers):
             return oracle(careers, **info)
         if name == "eightfold":
             return eightfold(careers, **info)
+        if name == "adp":
+            return adp(careers, **info)
     except RateLimited:
         raise
     except Exception as exc:  # an unexpected answer: the ordinary reader takes over
@@ -150,6 +184,57 @@ def eightfold(careers, base, domain):
 def _eightfold_detail(api, domain, pid):
     data = get_json(f"{api}/{pid}", {"domain": domain}) or {}
     return {"text": html_to_text(data["job_description"])} if data.get("job_description") else {}
+
+
+
+# ----------------------------------------------------------------- ADP Workforce Now
+def html_lib_unescape(text):
+    return html.unescape(text)
+
+
+def adp(careers, cid, cc, lang):
+    """ADP Workforce Now career centres (workforcenow.adp.com/.../recruitment.html?cid=...): the
+    public list the page itself loads. Descriptions come one job at a time, only for jobs that
+    could match."""
+    params = {"cid": cid, "lang": lang, "locale": lang}
+    jobs, skip = [], 0
+    page_url = ("https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html"
+                f"?cid={quote(cid)}&ccId={quote(cc)}&lang={quote(lang)}&type=MP&selectedMenuKey=CurrentOpenings")
+    for _ in range(10):
+        data = get_json(ADP_API, {**params, "$top": 100, "$skip": skip})
+        if not isinstance(data, dict):
+            return None if skip == 0 else result(careers, jobs, complete=False)
+        batch = data.get("jobRequisitions") or []
+        for j in batch:
+            jid = j.get("itemID")
+            if not jid:
+                continue
+            places = []
+            for loc in j.get("requisitionLocations") or []:
+                name = (loc.get("nameCode") or {}).get("shortName")
+                addr = loc.get("address") or {}
+                where = ", ".join(x for x in (addr.get("cityName"),
+                                              (addr.get("countrySubdivisionLevel1") or {}).get("codeValue"),
+                                              (addr.get("country") or {}).get("codeValue") or addr.get("countryCode"))
+                                  if isinstance(x, str) and x)
+                for p in (where, name):
+                    if p and p not in places:
+                        places.append(p)
+            jobs.append({"key": f"adp:{cid}:{jid}", "title": j.get("requisitionTitle", ""), "locations": places[:2],
+                         "url": f"{page_url}&jobId={quote(str(jid))}", "posted": parse_date(j.get("postDate")),
+                         "text": None, "load_detail": partial(_adp_detail, cid, lang, jid)})
+        total = int(((data.get("meta") or {}).get("totalNumber")) or 0)
+        skip += len(batch)
+        if not batch or skip >= total:
+            break
+    return result(careers, jobs)
+
+
+def _adp_detail(cid, lang, jid):
+    d = get_json(f"{ADP_API}/{quote(str(jid))}", {"cid": cid, "lang": lang, "locale": lang})
+    if not isinstance(d, dict):
+        return {}
+    return {"text": html_to_text(d.get("requisitionDescription") or "").strip()}
 
 
 __all__ = ["detect", "read"]

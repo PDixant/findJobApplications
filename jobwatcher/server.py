@@ -1027,7 +1027,7 @@ def create_app(token, dev=False, schedule=False):
                         "found_on": c.get("provider") or "",
                         "found_slug": c.get("slug") or "", "open": c.get("open"), "matches": c.get("matches", 0),
                         "pending": r["company"] in pending, "from_config": r.get("region") == "From config file",
-                        "home_page": home_page(r)})
+                        "home_page": home_page(r), "system": c.get("system", "")})
         return out
 
     MISSING_FILE = "companies_without_a_board.csv"

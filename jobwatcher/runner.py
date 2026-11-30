@@ -256,6 +256,8 @@ def fetch_all(cfg, state, store, rows, rules, now, max_age, window_start, verify
         record.update(result="NO JOBS READ" if nothing_read else "OK", provider=provider, slug=slug,
                       open=len(out["postings"]), error=res.get("note", ""), partial=bool(res.get("partial")),
                       last_ok=now.isoformat())
+        if res.get("system"):
+            record["system"] = res["system"]
         state["companies"][company] = record
     return csv_dirty, stats
 

@@ -345,7 +345,43 @@ def sitemap_job_links(careers_url, robots, max_files=3, max_urls=5000):
     return links
 
 
-def fetch_website(url, host=None, auto=False):
+# A link to where the jobs are listed, by its words or its address: "Search jobs", "View all
+# openings", /search-jobs, /search-results and the like.
+JOB_SEARCH_TEXT = re.compile(r"\b(search|view|see|browse|find|explore|all|current|open)\b.{0,20}\b(jobs?|openings?|"
+                             r"positions?|roles?|opportunit(?:y|ies)|vacanc(?:y|ies))\b", re.I)
+JOB_SEARCH_PATH = re.compile(r"/(search-jobs|search-results|job-search|jobs/search|careers/search|searchjobs|"
+                             r"search/jobs|jobsearch|open-positions|openings|current-openings|all-jobs|"
+                             r"go/view-all-jobs)\b", re.I)
+
+
+def job_search_link(parsed, page_url):
+    """The page this careers page sends you to for its job list, if it isn't this page: a link on
+    the same site, or on a job system's own site."""
+    base = parsed.base or page_url
+    here = clean_url(page_url).rstrip("/")
+    best = None
+    for href, label in parsed.links:
+        link = clean_url(urljoin(base, href))
+        p = urlparse(link)
+        if p.scheme not in ("http", "https") or link.rstrip("/") == here:
+            continue
+        same_site = _site_of(p.hostname) == _site_of(urlparse(page_url).hostname)
+        on_system = board_from_url(link) is not None or any(
+            m in (p.hostname or "") for m in ("myworkdayjobs.com", "icims.com", "avature.net", "jobvite.com",
+                                               "successfactors", "taleo.net", "oraclecloud.com", "adp.com",
+                                               "eightfold.ai", "phenompeople.com"))
+        if not (same_site or on_system):
+            continue
+        by_path = bool(JOB_SEARCH_PATH.search(p.path + "/"))
+        by_words = bool(JOB_SEARCH_TEXT.search(label or ""))
+        if on_system or by_path:
+            return link
+        if by_words and best is None:
+            best = link
+    return best
+
+
+def fetch_website(url, host=None, auto=False, _hop=0):
     """A company's own careers site. If the page is really a Greenhouse, Lever, Ashby,
     Workable, SmartRecruiters or Workday board, that board is read instead (and the company is
     switched to it). Otherwise job pages that publish standard job details are read, a few new
@@ -407,8 +443,18 @@ def fetch_website(url, host=None, auto=False):
         link = clean_url(urljoin(base, href))
         if looks_like_job_link(link, final) and link not in candidates:
             candidates[link] = (label, None)
+    if not jobs and len(candidates) < 3 and _hop == 0:
+        # Nothing to read here: follow the page's "Search jobs" link (one step) and read that instead.
+        nxt = job_search_link(parsed, final)
+        if nxt and robots_allow(nxt):
+            r = fetch_website(nxt, host, auto, _hop=1)
+            if r is not None and (r.get("jobs") or r.get("switch_to")):
+                r["note"] = (f"Jobs read from {nxt}, linked from the careers page. " + (r.get("note") or "")).strip()
+                return r
     used_sitemap = False
-    if len(candidates) + len(jobs) < 3:
+    if not jobs and len(candidates) < 10:
+        # Big employers list every job page in their sitemap so search engines find them, and the
+        # job pages carry the standard job details, even when the job list itself needs JavaScript.
         used_sitemap = True
         for link, mod in sitemap_job_links(final, robots_for(final)).items():
             candidates.setdefault(link, ("", mod))
@@ -470,8 +516,13 @@ def fetch_website(url, host=None, auto=False):
         for key in [k for k in cache if k.startswith(prefix) and k not in jobs]:
             del cache[key]  # forget pages that are no longer listed
 
+    system = None
     if not jobs:
-        note = ("No job links found on the careers page. It probably loads jobs with JavaScript, "
+        from .systems import system_name
+        system = system_name(final, text)
+        note = (f"Its careers page runs on {system}, which loads the jobs in your browser, so Pathfinder can't "
+                "read them yet; check it directly." if system else
+                "No job links found on the careers page. It probably loads jobs with JavaScript, "
                 "which this script cannot read; check it directly.")
     else:
         note = (f"Careers website{' (sitemap)' if used_sitemap else ''}: {len(jobs)} relevant job "
@@ -480,7 +531,10 @@ def fetch_website(url, host=None, auto=False):
                 + (f", {left} more left for the next runs" if left else "") + ".")
     out = [{k: j.get(k) for k in ("key", "title", "locations", "url", "posted", "text")}
            for j in jobs.values()]
-    return result(careers, out, complete=False, note=note, partial=left > 0)
+    res = result(careers, out, complete=False, note=note, partial=left > 0)
+    if system:
+        res["system"] = system
+    return res
 
 
 

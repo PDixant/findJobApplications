@@ -112,7 +112,7 @@ Board IDs by hand: `job-boards.greenhouse.io/acme` is greenhouse `acme`, `jobs.l
 
 </details>
 
-**Big employers.** Amazon, Oracle Recruiting, Eightfold (Microsoft and others) and iCIMS are read through their own job search. A few sites (Google, Apple, Meta) still can't be read and show **Nothing readable**.
+**Big employers.** Amazon, Oracle Recruiting, Eightfold (Microsoft and others), iCIMS and ADP Workforce Now are read through their own job search. When a careers page is only a landing page, Pathfinder follows its **Search jobs** link one step to where the jobs are listed. When a page shows no jobs (its list needs JavaScript), Pathfinder reads the site's sitemap, which big employers keep so search engines can find every job page, and reads the standard job details on those pages. Everything stays within what the site's robots.txt allows. A page that still shows nothing is labelled with the job system it runs on (Phenom, SuccessFactors, Radancy, Avature and others), on the company and in the **companies with no job board** list. A few sites (Google, Apple, Meta) still can't be read and show **Nothing readable**.
 
 ## Running by itself
 
