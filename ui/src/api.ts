@@ -24,6 +24,15 @@ function readToken(): string {
 
 export const TOKEN = readToken();
 
+/** You clicked a posting's link: tell the app which one, and from which screen. Never blocks the link. */
+export function logOpen(key: string, place: string) {
+  fetch("/api/opened", {
+    method: "POST", keepalive: true,
+    headers: { "X-Token": TOKEN, "Content-Type": "application/json" },
+    body: JSON.stringify({ key, place }),
+  }).then(() => window.dispatchEvent(new CustomEvent("pf:opened", { detail: key }))).catch(() => { /* best effort */ });
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -142,6 +151,11 @@ export type Job = {
   relocation: boolean | null;
   years: number | null;
   years_over: boolean;
+  rank?: { score: number; reasons: [string, number][] } | null; // how well it fits, with the reasons
+  same_as?: string | null; // another posting of the same job, shown in its place
+  copies?: number; // how many other postings of this same job are folded into this one
+  opened?: number; // times you opened the posting from Pathfinder
+  last_opened?: string | null;
   reposted?: boolean;
   open_days?: number | null;
   long_open?: boolean;

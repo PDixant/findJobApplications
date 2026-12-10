@@ -170,7 +170,7 @@ function Workspace({ c, data }: { c: OutreachCompany; data: OutreachData }) {
       <ul className="job-lines">
         {c.jobs.map((j) => (
           <li key={j.key}>
-            <External href={j.url}>{j.title}</External>{" "}
+            <External href={j.url} log={{ key: j.key, place: "outreach" }}>{j.title}</External>{" "}
             <span className="quiet">{j.region}{j.applied ? `, applied ${day(j.applied)}` : `, ${j.status}`}{j.outreach ? `, ${j.outreach}` : ""}</span>
           </li>
         ))}

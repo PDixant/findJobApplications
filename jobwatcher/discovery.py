@@ -6,6 +6,7 @@ from .config import *  # noqa: F401,F403
 from .boards import *  # noqa: F401,F403
 from .website import *  # noqa: F401,F403
 from .companies import *  # noqa: F401,F403
+from .ranking import AGENCY_NAME
 
 
 # ----------------------------------------------------------------- finding new companies
@@ -114,12 +115,16 @@ def merge_found_boards(state, rows, found, today, mode="watch", region="Found by
         by_board.setdefault(board_key(c["provider"], c["slug"]), None)
 
     names_taken = {norm_name(r["company"]) for r in rows}
+    tenants = {k[:2] for k in by_board if k[0] == "workday"}  # a tenant's other sites list the same jobs
     added, updated = [], []
     for provider, slug, title, link in found:
         k = board_key(provider, slug)
-        if k in by_board:
+        if k in by_board or (provider == "workday" and k[:2] in tenants):
             continue
         name = company_name_for(provider, slug, title)
+        if AGENCY_NAME.search(name):
+            log.info("  SKIPPED  %s: a recruiting agency, not an employer.", name)
+            continue
         r = by_name.get(norm_name(name)) or (by_name.get(norm_name(slug)) if provider != "workday" else None)
         if r is not None:
             b = (r.get("board") or "").lower()
@@ -144,6 +149,8 @@ def merge_found_boards(state, rows, found, today, mode="watch", region="Found by
         added.append(row)
         emit("company_added", company=name, board=provider, how=how, new=True)
         by_board[k] = row
+        if provider == "workday":
+            tenants.add(k[:2])
         by_name[norm_name(name)] = row
         names_taken.add(norm_name(name))
     return added, updated

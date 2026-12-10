@@ -133,6 +133,16 @@ def test_full_run_and_reads(client):
     jobs = client.get("/api/jobs").json()
     assert [(j["company"], j["level"], j["region"], j["open"]) for j in jobs] == [
         ("Maple Co", "Senior/Lead", "Canada - BC", True)]
+    rank = jobs[0]["rank"]  # best matches first: a score, with every reason for it
+    assert rank["reasons"] and ["Frontend in the title", 3.0] in rank["reasons"]
+    assert ["Senior or Lead role", -3.0] in rank["reasons"] and jobs[0]["copies"] == 0 and jobs[0]["same_as"] is None
+    # opening the posting is logged, counted on the job, and listed in what you opened lately
+    assert jobs[0]["opened"] == 0
+    assert client.post("/api/opened", json={"key": jobs[0]["key"], "place": "matches"}).json() == {"ok": True}
+    assert client.post("/api/opened", json={"place": "matches"}).status_code == 400
+    assert client.get("/api/jobs").json()[0]["opened"] == 1
+    report = client.get("/api/opened").json()
+    assert report["opens"] == 1 and report["still_new"][0]["company"] == "Maple Co"
     text = client.get("/api/description", params={"key": jobs[0]["key"]}).json()["text"]
     assert "TypeScript" in text
 

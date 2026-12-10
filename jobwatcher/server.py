@@ -31,6 +31,7 @@ from .openlists import progress as explore_progress
 from .runner import run_once, refresh_scores
 from .scheduler import Scheduler
 from .filters import Rules, find_nominations, level_for
+from .ranking import Ranker, same_job_groups
 from .store import PostingStore
 from . import ai, alerts, feedback, outreach_app, referrals, signals, system, updates
 from . import __version__
@@ -386,11 +387,12 @@ class Signals:
         self._cache = {}
         self._lock = threading.Lock()
 
-    def for_jobs(self, cfg, jobs):
+    def for_jobs(self, cfg, jobs, ranker=None):
         db = postings_db(cfg)
         if db is None:
             return {}, {}
         out = {}
+        sign = ranker.signature if ranker else ""
         try:
             keys = list(jobs)
             for i in range(0, len(keys), 500):
@@ -400,13 +402,15 @@ class Signals:
                     stamp = zlib.crc32(blob) if blob is not None else None
                     with self._lock:
                         hit = self._cache.get(r["key"])
-                    if hit and hit[0] == stamp:
+                    if hit and hit[0] == (stamp, sign):
                         out[r["key"]] = hit[1]
                         continue
                     text = zlib.decompress(blob).decode("utf-8", "replace") if blob is not None else ""
                     value = signals.read(jobs[r["key"]], text)
+                    if ranker:
+                        value["rank"] = ranker.read_text(text)
                     with self._lock:
-                        self._cache[r["key"]] = (stamp, value)
+                        self._cache[r["key"]] = ((stamp, sign), value)
                     out[r["key"]] = value
             history = signals.posting_history(db, list(jobs.values()))
         finally:
@@ -782,8 +786,14 @@ def create_app(token, dev=False, schedule=False):
         scores = {r["company"]: (r.get("score", ""), r.get("tier", "")) for r in files.company_rows(cfg)}
         tracked = files.jobs(cfg)
         years_rules = Rules(cfg)
-        found, history = job_signals.for_jobs(cfg, tracked)
+        ranker = Ranker(cfg)
+        found, history = job_signals.for_jobs(cfg, tracked, ranker)
         known = referrals.counts(cfg, {j.get("company", "") for j in tracked.values()})
+        opened = open_counts(cfg)
+        weights = ranker.learned(tracked.values(), lambda j: ((found.get(j["key"]) or {}).get("rank") or {}).get("words") or [],
+                                 opened=set(opened))
+        ranks = {k: ranker.score(j, found.get(k) or {}, history.get(k), weights) for k, j in tracked.items()}
+        same = same_job_groups(tracked.values(), ranks)
         out = []
         for j in tracked.values():
             score, tier = scores.get(j.get("company"), ("", ""))
@@ -801,9 +811,29 @@ def create_app(token, dev=False, schedule=False):
                 "level": j.get("level", ""), "stack": j.get("stack") or [], "provider": j.get("provider", ""),
                 "found": j.get("found"), "posted": j.get("posted"), "open": bool(j.get("open")),
                 "closed": j.get("closed"), "status": j.get("status") or "New", "notes": j.get("notes") or "",
-                "outreach": j.get("outreach") or "", "score": score, "tier": tier, "applied": j.get("applied")})
+                "outreach": j.get("outreach") or "", "score": score, "tier": tier, "applied": j.get("applied"),
+                "rank": ranks.get(j["key"]),
+                "opened": opened.get(j["key"], (0, None))[0], "last_opened": opened.get(j["key"], (0, None))[1],
+                "same_as": same[j["key"]][0] if j["key"] in same and same[j["key"]][0] != j["key"] else None,
+                "copies": same[j["key"]][1] if j["key"] in same and same[j["key"]][0] == j["key"] else 0})
         out.sort(key=lambda j: (j["open"], j["found"] or "", j["posted"] or ""), reverse=True)
         return out
+
+    @app.post("/api/opened")
+    def opened_posting(body: dict = Body(...)):
+        """You clicked a posting's link: logged for the ranking and for what you opened lately."""
+        cfg = config_or_fail()
+        key = str(body.get("key") or "")[:300]
+        if not key:
+            raise HTTPException(400, "Send the posting's key.")
+        job = files.jobs(cfg).get(key) or {}
+        log_open(cfg, key, str(body.get("place") or ""), job.get("company") or str(body.get("company") or ""),
+                 job.get("title") or str(body.get("title") or ""))
+        return {"ok": True}
+
+    @app.get("/api/opened")
+    def opened_report(days: int = 30):
+        return opens_report(config_or_fail(), max(1, min(days, 365)))
 
     @app.patch("/api/jobs")
     def edit(key: str, body: dict = Body(...)):

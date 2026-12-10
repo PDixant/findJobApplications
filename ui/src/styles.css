@@ -588,7 +588,15 @@ table.data { width: 100%; border-collapse: collapse; table-layout: fixed; font: 
 .cell-main a { text-decoration: none; }
 .cell-main a:hover { text-decoration: underline; text-decoration-color: var(--light); }
 .is-off .cell-main { color: var(--text-tertiary); text-decoration: line-through; text-decoration-color: var(--line-strong); }
-.pager { display: flex; gap: var(--s5); align-items: center; justify-content: center; margin-top: var(--s6); font: 400 14px/20px var(--font-sans); }
+.pager { display: grid; grid-template-columns: 1fr auto 1fr; gap: var(--s5); align-items: center; margin-top: var(--s6); font: 400 14px/20px var(--font-sans); }
+.pager-range { color: var(--text-secondary); }
+.pager-steps { display: inline-flex; gap: var(--s4); align-items: center; }
+.pager-size { display: inline-flex; gap: var(--s3); align-items: center; justify-self: end; color: var(--text-secondary); }
+.pager-size .segmented button { min-width: 44px; }
+@media (max-width: 720px) {
+  .pager { grid-template-columns: 1fr; justify-items: center; }
+  .pager-size { justify-self: center; }
+}
 
 /* inline edits in a row: quiet until you reach for them */
 .inline-select {
@@ -1241,3 +1249,16 @@ table.nominations .col-act { width: 280px; }
 table.nominations .sub { display: block; margin-top: var(--s1); font-size: 13px; color: var(--text-tertiary); }
 table.nominations .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); justify-content: flex-end; }
 @media (max-width: 760px) { table.nominations { min-width: 640px; } }
+
+/* best match first: the word, its score, and the biggest reason under it */
+.match-word { font: 500 14px/20px var(--font-sans); color: var(--text-secondary); }
+.match-word .num { margin-left: var(--s1); font-weight: 400; color: var(--text-tertiary); }
+.match-word.positive { color: var(--positive); }
+.match-word.info { color: var(--info); }
+.match-word.quiet { color: var(--text-tertiary); }
+.match-cell .cell-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.match-reasons { display: grid; gap: var(--s2); margin: 0 0 var(--s6); }
+.match-reasons ul { display: grid; gap: var(--s1); margin: 0; padding: 0; list-style: none; font: 400 14px/22px var(--font-sans); color: var(--text-secondary); }
+.match-reasons .num { display: inline-block; min-width: 3.2em; font-variant-numeric: tabular-nums; }
+.match-reasons .up { color: var(--positive); }
+.match-reasons .down { color: var(--negative); }

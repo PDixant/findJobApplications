@@ -31,13 +31,15 @@ const LABELS: Record<string, string> = {
   career_page_lookups_per_run: "Companies with no job board to look up each run",
   companies_added: "Tell me when a run adds companies",
   boards_per_run: "Boards per run", recheck_days: "Check again after (days)",
+  good_title_words: "Title words that move a job up", poor_title_words: "Title words that move a job down",
+  prefer_words: "Skills that move a job up", senior: "Senior and Lead roles", learn_from_choices: "Learn from Applied and Skipped",
   years_experience: "Your years of experience", years_over_ok: "Stretch allowance (years)", too_many_years: "Jobs asking for more",
 };
 const SWATCHES = ["C6EFCE", "DDEBF7", "D9F2F2", "FCE4D6", "E4DFEC", "FFF2CC", "F8CBAD", "EDEDED"];
 
 type TabId = "jobs" | "search" | "runs" | "claude" | "keys" | "appearance" | "updates";
 const TABS: { id: TabId; label: string; sections: string[] }[] = [
-  { id: "jobs", label: "Which jobs", sections: ["jobs", "places"] },
+  { id: "jobs", label: "Which jobs", sections: ["jobs", "places", "ranking"] },
   { id: "search", label: "Finding companies", sections: ["search", "explore", "career_sites"] },
   { id: "runs", label: "Runs and alerts", sections: ["schedule", "tracker", "alerts"] },
   { id: "claude", label: "Claude and email", sections: ["ai", "outreach"] },

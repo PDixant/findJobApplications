@@ -5,9 +5,9 @@ import { api, send, type AiStatus, type Fit, type Job, type JobDetailsData, type
   type Tailored } from "../api";
 import { Drawer, Empty, ErrorNote, External, Icon, PillSelect, SearchInput, Tabs, useDismiss, usePopSide } from "../components/bits";
 import { useClaudeConsent } from "../components/ClaudeConsent";
-import { FitBadge, Flags, payRange, payText, payUnit, WORKPLACES } from "../components/Fit";
+import { FitBadge, Flags, MatchCell, MatchReasons, payRange, payText, payUnit, WORKPLACES } from "../components/Fit";
 import { toast } from "../live";
-import { Table, TableSkeleton } from "../components/Table";
+import { Pager, Table, TableSkeleton, usePageSize } from "../components/Table";
 import { ago, day, foundAt, fromRun, n, plural, when, withinDay } from "../format";
 import { loadPrefs, savePrefs, useEditJob, useJobs, useMeta, useSummary } from "../queries";
 import { go, useRoute } from "../router";
@@ -39,10 +39,11 @@ export function JobsScreen({ view }: { view: "jobs" | "postings" | "nominations"
 
 type Filters = {
   text: string; regions: string[]; level: string; status: string; outreach: string; fit: string; workplace: string;
-  only: string; closed: boolean; found: string;
+  only: string; closed: boolean; found: string; repeats: boolean;
 };
 const NO_FILTERS: Filters = {
   text: "", regions: [], level: "", status: "", outreach: "", fit: "", workplace: "", only: "", closed: false, found: "",
+  repeats: false,
 };
 const FOUND_CHOICES: Record<string, string> = { run: "Your last run", day: "Last 24 hours" };
 const FIT_CHOICES: Record<string, string> = { APPLY: "Apply", STRETCH: "Stretch", SKIP: "Skip", none: "Not scored" };
@@ -53,6 +54,7 @@ const ONLY: Record<string, (j: Job) => boolean> = {
   "Within your years": (j) => !j.years_over,
   "Relocation help": (j) => j.relocation === true,
   "Fresh (not reposted)": (j) => !j.reposted && !j.long_open,
+  "Opened, still marked New": (j) => Boolean(j.opened) && j.status === "New",
 };
 
 function Matches() {
@@ -71,12 +73,15 @@ function Matches() {
   useEffect(() => { if (picked) setSelected(picked); }, [picked]);
   useEffect(() => savePrefs("jobFilters", filters), [filters]);
   const set = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch }));
+  const [order, setOrder] = useState<"match" | "found">(() => (loadPrefs("jobOrder", { by: "match" }).by === "found" ? "found" : "match"));
+  const orderBy = (by: "match" | "found") => { setOrder(by); savePrefs("jobOrder", { by }); };
   const { start, busy } = useRunActions();
 
   const shown = useMemo(() => {
     const words = filters.text.toLowerCase().split(/\s+/).filter(Boolean);
     return (jobs.data ?? []).filter((j) => {
       if (!filters.closed && !j.open && j.key !== picked) return false;
+      if (!filters.repeats && j.same_as && j.key !== picked) return false;
       if (filters.regions.length && !filters.regions.includes(j.region)) return false;
       if (filters.level && j.level !== filters.level) return false;
       if (filters.status && j.status !== filters.status) return false;
@@ -91,11 +96,24 @@ function Matches() {
     });
   }, [jobs.data, filters, picked, lastRun]);
 
+  // A posting you just opened shows as opened without waiting for the next refresh.
+  const client = useQueryClient();
+  useEffect(() => {
+    const refresh = () => client.invalidateQueries({ queryKey: ["jobs"] });
+    window.addEventListener("pf:opened", refresh);
+    return () => window.removeEventListener("pf:opened", refresh);
+  }, [client]);
+  // Opened but never marked: a nudge to mark the ones you applied to, which also teaches the ranking.
+  const unmarked = useMemo(() => (jobs.data ?? []).filter((j) => j.open && j.opened && j.status === "New").length, [jobs.data]);
+
   const editJob = useEditJob();
   const onEdit = editJob.mutate;
-  const columns = useMemo(() => jobColumns(meta.data, lastRun, (key, changes) => onEdit({ key, changes })), [meta.data, lastRun, onEdit]);
+  // The Fit column is for Claude's fit check; it shows only once some job has one.
+  const withFit = Boolean(jobs.data?.some((j) => j.fit));
+  const columns = useMemo(() => jobColumns(meta.data, lastRun, (key, changes) => onEdit({ key, changes }), withFit),
+    [meta.data, lastRun, onEdit, withFit]);
   const job = jobs.data?.find((j) => j.key === selected) ?? null;
-  const filtered = JSON.stringify({ ...filters, closed: false }) !== JSON.stringify(NO_FILTERS);
+  const filtered = JSON.stringify({ ...filters, closed: false, repeats: false }) !== JSON.stringify(NO_FILTERS);
   const close = () => {
     setSelected(null);
     if (picked) history.replaceState(null, "", "#/jobs");
@@ -104,6 +122,14 @@ function Matches() {
   return (
     <>
       <ScoreUnscored />
+      {unmarked >= 3 && filters.only !== "Opened, still marked New" && (
+        <div className="notice info" role="status">
+          <Icon name="info" />
+          <span>You opened {plural(unmarked, "job")} that {unmarked === 1 ? "is" : "are"} still marked New. Marking the ones you
+            applied to or passed on keeps your Pipeline right and moves similar jobs up or down.{" "}
+            <button className="text-button" onClick={() => set({ only: "Opened, still marked New" })}>Show them</button></span>
+        </div>
+      )}
       <div className="toolbar" role="search">
         <SearchInput value={filters.text} onChange={(text) => set({ text })} label="Search your matches"
           placeholder="Title, company, place or stack" />
@@ -116,6 +142,10 @@ function Matches() {
           options={["None", ...(meta.data?.outreach ?? [])]} />
         <MoreFilters filters={filters} set={set} />
         <span className="toolbar-end">
+          <span className="segmented" role="group" aria-label="Order">
+            <button aria-pressed={order === "match"} onClick={() => orderBy("match")}>Best match</button>
+            <button aria-pressed={order === "found"} onClick={() => orderBy("found")}>Newest</button>
+          </span>
           {jobs.data && <span className="num">{n(shown.length)} of {n(filters.closed ? jobs.data.length : jobs.data.filter((j) => j.open).length)}</span>}
           {filtered && <button className="text-button" onClick={() => setFilters({ ...NO_FILTERS, closed: filters.closed })}>Clear filters</button>}
         </span>
@@ -134,8 +164,8 @@ function Matches() {
           </Empty>
         )
       ) : (
-        <Table label="Your matches" data={shown} columns={columns} rowKey={(j) => j.key} selected={selected}
-          onOpen={(j) => setSelected(j.key)} initialSort={[{ id: "found", desc: true }]}
+        <Table key={order} label="Your matches" data={shown} columns={columns} rowKey={(j) => j.key} selected={selected}
+          onOpen={(j) => setSelected(j.key)} initialSort={[{ id: order, desc: true }]} paged
           rowClass={(j) => (j.open ? "" : "is-closed")} />
       )}
       <Drawer open={Boolean(job)} onClose={close} title={job?.title ?? ""}
@@ -181,7 +211,8 @@ function MoreFilters({ filters, set }: { filters: Filters; set: (p: Partial<Filt
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useDismiss(box, open, () => setOpen(false));
-  const count = [filters.level, filters.workplace, filters.only].filter(Boolean).length + (filters.closed ? 1 : 0);
+  const count = [filters.level, filters.workplace, filters.only].filter(Boolean).length + (filters.closed ? 1 : 0)
+    + (filters.repeats ? 1 : 0);
   const side = usePopSide(box, open);
   return (
     <div className={`filter-pop ${side}`} ref={box}>
@@ -213,6 +244,10 @@ function MoreFilters({ filters, set }: { filters: Filters; set: (p: Partial<Filt
             <input type="checkbox" checked={filters.closed} onChange={(e) => set({ closed: e.target.checked })} />
             Show closed postings
           </label>
+          <label className="switch">
+            <input type="checkbox" checked={filters.repeats} onChange={(e) => set({ repeats: e.target.checked })} />
+            Show every posting of the same job
+          </label>
         </div>
       )}
     </div>
@@ -238,7 +273,7 @@ function OutreachSelect({ job, meta, onEdit, quiet }: { job: Job; meta?: Meta; o
   );
 }
 
-function jobColumns(meta: Meta | undefined, lastRun: string | null, onEdit: (key: string, c: JobEdit) => void): ColumnDef<Job, any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+function jobColumns(meta: Meta | undefined, lastRun: string | null, onEdit: (key: string, c: JobEdit) => void, withFit: boolean): ColumnDef<Job, any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   return [
     {
       id: "found", header: "Found", accessorFn: (j) => j.found ?? "", size: 104,
@@ -256,7 +291,7 @@ function jobColumns(meta: Meta | undefined, lastRun: string | null, onEdit: (key
       id: "title", header: "Title", accessorFn: (j) => j.title.toLowerCase(),
       cell: (c) => (
         <span className="cell-stack">
-          <span className="cell-main wraps"><External href={c.row.original.url}>{c.row.original.title}</External></span>
+          <span className="cell-main wraps"><External href={c.row.original.url} log={{ key: c.row.original.key, place: "matches" }}>{c.row.original.title}</External></span>
           <Flags job={c.row.original} />
         </span>
       ),
@@ -271,9 +306,13 @@ function jobColumns(meta: Meta | undefined, lastRun: string | null, onEdit: (key
       ),
     },
     {
-      id: "fit", header: "Fit", accessorFn: (j) => j.fit?.score ?? -1, size: 124, sortDescFirst: true,
-      cell: (c) => <FitBadge fit={c.row.original.fit} />,
+      id: "match", header: "Match", accessorFn: (j) => j.rank?.score ?? -99, size: 168, sortDescFirst: true,
+      cell: (c) => <MatchCell job={c.row.original} />,
     },
+    ...(withFit ? [{
+      id: "fit", header: "Fit", accessorFn: (j: Job) => j.fit?.score ?? -1, size: 124, sortDescFirst: true,
+      cell: (c: { row: { original: Job } }) => <FitBadge fit={c.row.original.fit} />,
+    }] : []),
     {
       id: "pay", header: "Pay", accessorFn: (j) => j.pay?.max ?? -1, size: 120, sortDescFirst: true, meta: { num: true },
       cell: (c) => {
@@ -301,7 +340,7 @@ function jobColumns(meta: Meta | undefined, lastRun: string | null, onEdit: (key
 function JobFoot({ job, meta, onEdit }: { job: Job; meta?: Meta; onEdit: (c: JobEdit) => void }) {
   return (
     <>
-      <External href={job.url} className="button primary">Open the posting <Icon name="external" /></External>
+      <External href={job.url} className="button primary" log={{ key: job.key, place: "job details" }}>Open the posting <Icon name="external" /></External>
       <StatusSelect job={job} meta={meta} onEdit={onEdit} />
       <OutreachSelect job={job} meta={meta} onEdit={onEdit} />
     </>
@@ -346,6 +385,7 @@ function JobDetails({ job, onEdit }: { job: Job; onEdit: (c: JobEdit) => void })
     <div className="details">
       <FitPanel job={job} />
       <WhyMatched job={job} />
+      <MatchReasons job={job} />
       <section className="sheet-section" aria-label="About the job">
         <dl className="facts">
           {job.pay && <div><dt>Pay</dt><dd>{payText(job.pay)} <span className="quiet">({job.pay.text})</span></dd></div>}
@@ -593,9 +633,9 @@ function Postings() {
     const t = window.setTimeout(() => { setDebounced({ q, where }); setPage(1); }, 250);
     return () => window.clearTimeout(t);
   }, [q, where]);
-  const size = 100;
+  const [size, setSize] = usePageSize();
   const postings = useQuery({
-    queryKey: ["postings", debounced, status, page],
+    queryKey: ["postings", debounced, status, page, size],
     queryFn: () => api<PostingPage>(`postings?${new URLSearchParams({
       q: debounced.q, where: debounced.where, status, page: String(page), size: String(size),
     })}`),
@@ -610,7 +650,7 @@ function Postings() {
     { id: "posted", header: "Posted", size: 96, cell: (c) => <span className="quiet num">{day(c.row.original.posted)}</span> },
     { id: "company", header: "Company", size: 180, cell: (c) => <span className="cell-main">{c.row.original.company}</span> },
     { id: "title", header: "Title",
-      cell: (c) => <span className="cell-main"><External href={c.row.original.url}>{c.row.original.title}</External></span> },
+      cell: (c) => <span className="cell-main"><External href={c.row.original.url} log={{ key: c.row.original.key, place: "all postings" }}>{c.row.original.title}</External></span> },
     { id: "where", header: "Location", size: 240, cell: (c) => <span className="quiet">{c.row.original.locations.join("; ")}</span> },
     { id: "tracked", header: "Tracker", size: 104, cell: (c) => (c.row.original.tracked ? <span className="badge">Tracked</span> : null) },
   ], []);
@@ -634,12 +674,9 @@ function Postings() {
       ) : (
         <Empty small title="No saved postings fit this search">Try fewer words, or a nearby place.</Empty>
       )}
-      {data && pages > 1 && (
-        <div className="pager">
-          <button className="button small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
-          <span className="num">Page {n(page)} of {n(pages)}</span>
-          <button className="button small" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button>
-        </div>
+      {data && (
+        <Pager page={page} pages={pages} total={data.total} size={size} onPage={setPage}
+          onSize={(s) => { setSize(s); setPage(1); }} />
       )}
     </>
   );

@@ -52,6 +52,8 @@ export function Flags({ job }: { job: Job }) {
   if (job.reposted) plain.push("Reposted");
   if (job.long_open) plain.push(`Open ${job.open_days} days`);
   if (job.tailored) good.push("Resume tailored");
+  if (job.copies) plain.push(`Posted ${job.copies + 1} times`);
+  if (job.opened && job.status === "New") plain.push(job.opened > 1 ? `Opened ${job.opened} times` : "Opened");
   if (!plain.length && !good.length && !warn.length) return null;
   return (
     <span className="flags-line">
@@ -62,3 +64,40 @@ export function Flags({ job }: { job: Job }) {
 }
 
 export const WORKPLACES = WORKPLACE;
+
+/** How well a job fits: strong, good, fair or weak, from its score. */
+export function matchWord(score: number): { label: string; tone: string } {
+  if (score >= 7) return { label: "Strong", tone: "positive" };
+  if (score >= 4.5) return { label: "Good", tone: "info" };
+  if (score >= 1.5) return { label: "Fair", tone: "" };
+  return { label: "Weak", tone: "quiet" };
+}
+
+/** The match column: the word, and the biggest reason under it. */
+export function MatchCell({ job }: { job: Job }) {
+  if (!job.rank) return null;
+  const { label, tone } = matchWord(job.rank.score);
+  const top = job.rank.reasons[0];
+  return (
+    <span className="cell-stack match-cell" title={job.rank.reasons.map(([t, p]) => `${p > 0 ? "+" : ""}${p}  ${t}`).join("\n")}>
+      <span className={`match-word ${tone}`}>{label} <span className="num">{job.rank.score}</span></span>
+      {top && <span className="cell-sub">{top[0]}</span>}
+    </span>
+  );
+}
+
+/** Every reason for the score, biggest first, so the ranking can be checked and tuned. */
+export function MatchReasons({ job }: { job: Job }) {
+  if (!job.rank || !job.rank.reasons.length) return null;
+  const { label } = matchWord(job.rank.score);
+  return (
+    <div className="match-reasons">
+      <span className="eyebrow">How it ranks: {label.toLowerCase()} match, {job.rank.score}</span>
+      <ul>
+        {job.rank.reasons.map(([text, pts]) => (
+          <li key={text}><span className={`num ${pts > 0 ? "up" : "down"}`}>{pts > 0 ? "+" : "−"}{Math.abs(pts)}</span> {text}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}

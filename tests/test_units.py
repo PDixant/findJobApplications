@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import os
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -1284,3 +1285,154 @@ def test_open_list_skips_demo_and_test_boards():
     from jobwatcher.openlists import TEST_BOARD
     assert TEST_BOARD.search("blankexampleinstance") and TEST_BOARD.search("acme-sandbox") and TEST_BOARD.search("test")
     assert not any(TEST_BOARD.search(s) for s in ("contest", "latest", "attestiv", "demofy"))
+
+
+# ----------------------------------------------------------------- best matches first
+def _ranker(**ranking):
+    from jobwatcher.config import DEFAULTS
+    from jobwatcher.ranking import Ranker
+    cfg = json.loads(json.dumps(DEFAULTS))
+    cfg["ranking"].update(ranking)
+    cfg["years_experience"], cfg["years_over_ok"] = 5, 1
+    return Ranker(cfg)
+
+
+def test_front_end_jobs_rank_above_senior_back_end_ones_with_reasons():
+    r = _ranker()
+    first_region = jw.DEFAULTS["regions"][0]["name"]
+    front = {"title": "Frontend Developer", "level": "Unlabelled", "region": first_region, "company": "Acme"}
+    back = {"title": "Senior Backend Engineer, Platform", "level": "Senior/Lead", "region": "Somewhere", "company": "Beta"}
+    sig_front = {"years": 3, "rank": r.read_text("We use React and TypeScript. 3+ years of experience.")}
+    sig_back = {"years": 8, "rank": r.read_text("Go and Kubernetes. 8+ years of experience.")}
+    a, b = r.score(front, sig_front), r.score(back, sig_back)
+    assert a["score"] > 0 > b["score"]
+    texts = [t for t, _ in a["reasons"]]
+    assert "Frontend in the title" in texts and any(t.startswith("mentions React") for t in texts)
+    assert ["Senior or Lead role", -3.0] in b["reasons"] and ["asks 8+ years", -2.0] in b["reasons"]
+    assert abs(a["reasons"][0][1]) >= abs(a["reasons"][-1][1])  # biggest reasons first
+
+
+def test_recruiting_agencies_are_marked_down():
+    r = _ranker()
+    job = {"title": "Web Developer", "company": "True Talent Solutions Partners"}
+    assert ["posted by a recruiting agency", -2.0] in r.score(job, {})["reasons"]
+    plain = {"title": "Web Developer", "company": "Acme"}
+    sig = {"rank": r.read_text("We are hiring on behalf of our client, a fintech.")}
+    assert ["posted by a recruiting agency", -2.0] in r.score(plain, sig)["reasons"]
+
+
+def test_your_applied_and_skipped_choices_move_similar_jobs():
+    r = _ranker()
+    jobs = [{"key": "1", "company": "Nimbus", "title": "Growth Engineer", "status": "Applied"},
+            {"key": "2", "company": "Nimbus", "title": "Growth Engineer, Web", "status": "Applied"},
+            {"key": "3", "company": "Stormco", "title": "Billing Engineer", "status": "Skipped"},
+            {"key": "4", "company": "Stormco", "title": "Billing Engineer II", "status": "Skipped"}]
+    w = r.learned(jobs, lambda j: [])
+    assert w["company:nimbus"] > 0 > w["company:stormco"] and w["title:growth"] > 0
+    assert not any(t.startswith(("region:", "level:")) for t in w)  # place and level have their own rules
+    up = r.score({"title": "Growth Engineer", "company": "Nimbus"}, {}, None, w)
+    down = r.score({"title": "Billing Engineer", "company": "Stormco"}, {}, None, w)
+    assert up["score"] > 0 > down["score"]
+    assert any("like jobs you applied to" in t for t, _ in up["reasons"])
+    assert _ranker(learn_from_choices=False).learned(jobs, lambda j: []) == {}
+
+
+def test_the_same_job_posted_several_times_shows_once():
+    from jobwatcher.ranking import same_job_groups
+    jobs = [{"key": "a", "company": "Cog", "title": "Java Full Stack Engineer", "open": True, "found": "2026-12-01"},
+            {"key": "b", "company": "Cog", "title": "Java Full Stack Engineer (Toronto)", "open": True, "found": "2026-12-02"},
+            {"key": "c", "company": "Cog", "title": "Java Full Stack Engineer", "open": True, "found": "2026-12-03",
+             "status": "Applied"},
+            {"key": "d", "company": "Cog", "title": "Data Engineer", "open": True}]
+    groups = same_job_groups(jobs, {})
+    assert groups["a"] == groups["b"] == groups["c"] == ("c", 2)  # the one you applied to leads
+    assert "d" not in groups
+
+
+def test_years_under_a_preferred_heading_dont_count():
+    from jobwatcher.signals import years_required as y
+    assert y("Minimum qualifications:\n- 3+ years of experience with React\n"
+             "Preferred qualifications\n- 8+ years of experience leading teams") == 3
+    assert y("NICE TO HAVES:\n - 10+ years of experience\nRESPONSIBILITIES:\n - 4 years of experience") == 4
+    # a bullet that starts with "Experience" isn't a heading, so the wish list goes on
+    assert y("Preferred qualifications\n- 8+ years of experience\nExperience with GraphQL\n- 9 years of experience") is None
+    assert y("We'd love to hear from you if you have:\n- 2+ years of experience") == 2
+
+
+def test_two_companies_on_one_board_keep_it_under_one_name():
+    from jobwatcher.runner import board_owners, same_board
+    nvidia, applied = {"company": "NVIDIA", "region": "California"}, {"company": "Applied Systems", "region": "Remote"}
+    ubc, ubc_found = ({"company": "University of British Columbia", "region": "Vancouver / BC"},
+                      {"company": "Ubc", "region": "Found by search"})
+    readers = {same_board("workday", "nvidia/wd5/NVIDIAExternalCareerSite"): [applied, nvidia],
+               same_board("workday", "ubc/wd10/ubcstaffjobs"): [ubc_found, ubc],
+               same_board("greenhouse", "spacex"): [{"company": "xAI", "region": "California"},
+                                                    {"company": "SpaceX", "region": "California"}],
+               same_board("lever", "solo"): [{"company": "Solo", "region": "X"}]}
+    owners = board_owners(readers)
+    assert owners[same_board("workday", "nvidia/wd5/x")] == "NVIDIA"  # its name is the board's
+    assert owners[same_board("workday", "ubc/wd10/other")] == "University of British Columbia"  # yours, not a run's
+    assert owners[same_board("greenhouse", "spacex")] == "SpaceX"
+    assert same_board("lever", "solo") not in owners
+    # Workday sites of one tenant are one board
+    assert same_board("workday", "snapchat/wd1/snap") == same_board("workday", "snapchat/wd1/sourced")
+
+
+def test_search_skips_recruiting_agencies_and_other_sites_of_a_watched_workday_tenant():
+    state, rows = {"resolved": {}, "companies": {}}, [
+        {"company": "Snap", "board": "workday", "slug": "snapchat/wd1/snap", "region": "Seattle"}]
+    found = [("ashby", "true-talent-solutions-partners", "", "u"), ("workday", "snapchat/wd1/sourced", "", "u"),
+             ("lever", "zeta", "", "u")]
+    added, _ = jw.merge_found_boards(state, rows, found, "2026-12-09")
+    assert [r["slug"] for r in added] == ["zeta"]
+
+
+def test_a_run_reads_a_shared_board_once_and_turns_off_far_away_companies(tmp_path, monkeypatch):
+    from jobwatcher import runner
+    from jobwatcher.filters import Rules
+    from jobwatcher.store import PostingStore
+    now = dt.datetime(2026, 12, 9, 12, tzinfo=dt.timezone.utc)
+    cfg = jw.load_config()
+    store, rules = PostingStore(tmp_path / "p.db"), Rules(cfg)
+    reads = Counter()
+    boards = {"SpaceX": ("greenhouse", "spacex", ["Vancouver, BC"]), "xAI": ("greenhouse", "spacex", ["Vancouver, BC"]),
+              "Faraway": ("lever", "faraway", ["Lisbon, Portugal"])}
+
+    def fake_board(row, *args):
+        reads[row["company"]] += 1
+        provider, slug, where = boards[row["company"]]
+        posts = [{"key": f"{provider}:{slug}:1", "title": "Frontend Developer", "url": "u", "locations": where}]
+        return {"row": row, "provider": provider, "res": {"slug": slug}, "postings": posts, "details": 0}
+    monkeypatch.setattr(runner, "fetch_board", fake_board)
+    rows = [{"company": "SpaceX", "region": "California", "board": "greenhouse", "slug": "spacex", "enabled": "yes"},
+            {"company": "xAI", "region": "California", "board": "greenhouse", "slug": "spacex", "enabled": "yes"},
+            {"company": "Faraway", "region": "Found by search", "board": "lever", "slug": "faraway", "enabled": "yes"}]
+    state = {"companies": {}, "resolved": {}, "jobs": {"greenhouse:spacex:1": {"company": "xAI", "title": "Frontend Developer"}}}
+    for run in range(3):
+        runner.fetch_all(cfg, state, store, rows, rules, now + dt.timedelta(hours=run), dt.timedelta(days=1), None, False)
+    got = state["companies"]
+    assert got["SpaceX"]["result"] == "OK" and got["xAI"]["result"] == "SAME BOARD" and got["xAI"]["owner"] == "SpaceX"
+    assert reads["xAI"] == 1 and reads["SpaceX"] == 3  # after the first run it isn't read again
+    assert state["jobs"]["greenhouse:spacex:1"]["company"] == "SpaceX"
+    far = {r["company"]: r for r in rows}["Faraway"]
+    assert far["enabled"] == "no" and "no jobs in your places in 3 runs" in far["notes"]
+    store.close()
+
+
+def test_opening_a_posting_is_logged_and_counts_a_little_as_interest(tmp_path):
+    from jobwatcher.tracked import log_open, open_counts, opens_report
+    cfg = {"postings_db": str(tmp_path / "p.db")}
+    now = dt.datetime(2026, 12, 9, 20, tzinfo=dt.timezone.utc)
+    log_open(cfg, "gh:a:1", "matches", "Acme", "Frontend Developer", now)
+    log_open(cfg, "gh:a:1", "job details", "Acme", "Frontend Developer", now + dt.timedelta(minutes=5))
+    log_open(cfg, "gh:b:2", "all postings", "Beta", "Web Developer", now - dt.timedelta(days=40))
+    counts = open_counts(cfg)
+    assert counts["gh:a:1"][0] == 2 and counts["gh:b:2"][0] == 1
+    report = opens_report(cfg, days=30, now=now + dt.timedelta(hours=1))
+    assert report["opens"] == 2 and report["postings"] == 1 and report["by_place"] == {"matches": 1, "job details": 1}
+    # half an application's worth: it takes four opened jobs at one company to count as two choices
+    r = _ranker()
+    jobs = [{"key": str(i), "company": "Nimbus", "title": f"Role {i}"} for i in range(4)]
+    assert r.learned(jobs, lambda j: [], opened=set()) == {}
+    assert "company:nimbus" not in r.learned(jobs, lambda j: [], opened={"0", "1"})
+    assert r.learned(jobs, lambda j: [], opened={"0", "1", "2", "3"})["company:nimbus"] > 0

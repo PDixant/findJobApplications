@@ -128,6 +128,31 @@ def check_window(cfg, state, now, since_check, hours):
     return now - dt.timedelta(hours=cfg.get("first_check_lookback_hours", 24))
 
 
+# Companies added by a run rather than by you: when one reads the same board as a company of
+# yours, it's the copy.
+ADDED_BY_RUN = ("Found by search", "From open company lists")
+AWAY_RUNS = 3  # reads in a row with no job in your places before such a company is turned off
+
+
+def same_board(provider, slug):
+    """What makes two boards the same: Workday sites of one tenant list the same jobs."""
+    k = board_key(provider, slug)
+    return k[:2] if provider == "workday" else k
+
+
+def board_owners(readers):
+    """For each board read by more than one company, the one company that keeps it:
+    yours over one a run added, then one whose name is the board's, then the shortest name."""
+    owners = {}
+    for key, rows in readers.items():
+        if len(rows) < 2:
+            continue
+        mine = [r for r in rows if r.get("region") not in ADDED_BY_RUN] or rows
+        fits = [r for r in mine if board_fits_company(key[0], key[1], "", r["company"])] or mine
+        owners[key] = min(fits, key=lambda r: (len(r["company"]), r["company"]))["company"]
+    return owners
+
+
 def fetch_all(cfg, state, store, rows, rules, now, max_age, window_start, verify):
     """Step 1: download each board's full list into the local store, one board per request
     wherever possible. Returns (companies.csv changed?, stats)."""
@@ -138,6 +163,7 @@ def fetch_all(cfg, state, store, rows, rules, now, max_age, window_start, verify
     detections_left = float("inf") if check_all or cap <= 0 else cap
     stats = Counter()
     todo = []
+    enabled_names = {r["company"] for r in rows}
     for r in rows:
         prev = state["companies"].get(r["company"], {})
         base = {"checked": now.isoformat(), "priority": priority_of(r), "region": r.get("region", ""),
@@ -156,6 +182,11 @@ def fetch_all(cfg, state, store, rows, rules, now, max_age, window_start, verify
             stats["unreadable"] += 1  # a careers site with nothing readable is tried once a day
             continue
         entry = entry_for(r)
+        if (prev.get("result") == "SAME BOARD" and prev.get("entry") == entry and not verify
+                and prev.get("owner") in enabled_names):
+            state["companies"][r["company"]] = {**prev, "checked": now.isoformat()}
+            stats["same_board"] += 1
+            continue
         explicit = ":" in entry and entry.split(":", 1)[0] in FETCHERS
         needs_detection = entry not in state["resolved"] and (
             not explicit or (entry.startswith("workday:") and not parse_workday(entry.split(":", 1)[1])[2]))
@@ -204,10 +235,35 @@ def fetch_all(cfg, state, store, rows, rules, now, max_age, window_start, verify
 
     emit("phase", name="postings")  # the boards are read; saving what they listed takes a moment
     csv_dirty, today = False, now.astimezone().date().isoformat()
+    # One board, one company: two companies reading the same board list every job twice, under
+    # two names (or under the wrong one).
+    readers = defaultdict(list)
+    for out in results:
+        if out.get("provider") and out["provider"] != "website":
+            readers[same_board(out["provider"], out["res"]["slug"])].append(out["row"])
+    owners = board_owners(readers)
     for out in results:
         row = out["row"]
         company = row["company"]
         prev = state["companies"].get(company, {})
+        board_id = same_board(out["provider"], out["res"]["slug"]) if out.get("provider") else None
+        owner = owners.get(board_id)
+        if owner and owner != company:
+            state["companies"][company] = {
+                "checked": now.isoformat(), "priority": priority_of(row), "region": row.get("region", ""),
+                "careers_url": row.get("careers_url", ""), "provider": out["provider"], "slug": out["res"]["slug"],
+                "result": "SAME BOARD", "owner": owner, "entry": entry_for(row), "last_ok": prev.get("last_ok"),
+                "error": f"Reads the same job board as {owner}, so its jobs are listed there. "
+                         f"Give it its own board in your company list if that's wrong."}
+            prefix = f"{out['provider']}:{out['res']['slug']}:".lower()
+            for key, job in (state.get("jobs") or {}).items():  # its tracked jobs move to the board's company
+                if job.get("company") == company and key.lower().startswith(prefix):
+                    job["company"] = owner
+            if prev.get("result") != "SAME BOARD":
+                log.info("  SAME BOARD  %s reads %s's job board (%s); listed once, under %s.",
+                         company, owner, out["provider"].title(), owner)
+            stats["same_board"] += 1
+            continue
         record = {"checked": now.isoformat(), "priority": priority_of(row),
                   "region": row.get("region", ""), "careers_url": row.get("careers_url", ""),
                   "last_ok": prev.get("last_ok")}  # checked = the last attempt; last_ok = the last good read
@@ -258,6 +314,18 @@ def fetch_all(cfg, state, store, rows, rules, now, max_age, window_start, verify
                       last_ok=now.isoformat())
         if res.get("system"):
             record["system"] = res["system"]
+        if row.get("region") in ADDED_BY_RUN and AWAY_RUNS:
+            # A company a run added that never has a job in your places is turned off after a few reads.
+            placed = [p["locations"] for p in out["postings"] if p.get("locations")]
+            away = prev.get("away", 0) + 1 if placed and not any(rules.region_for(l) for l in placed) else 0
+            record["away"] = away
+            if away >= AWAY_RUNS and is_enabled(row):
+                row["enabled"] = "no"
+                row["notes"] = (f"{row.get('notes') or ''}; " if row.get("notes") else "") + \
+                    f"Turned off {today}: no jobs in your places in {AWAY_RUNS} runs"
+                csv_dirty = True
+                stats["turned_off"] += 1
+                log.info("  TURNED OFF  %s: no jobs in your places in %d runs.", company, AWAY_RUNS)
         state["companies"][company] = record
     return csv_dirty, stats
 

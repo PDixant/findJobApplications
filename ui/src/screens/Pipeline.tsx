@@ -93,7 +93,7 @@ export function Pipeline() {
                     onDragStart={(e) => { e.dataTransfer.setData("text/plain", j.key); setDragging(j.key); }}
                     onDragEnd={() => { setDragging(null); setOver(null); }}>
                     <span className="pcard-grip" aria-hidden="true" />
-                    <External href={j.url}>{j.title}</External>
+                    <External href={j.url} log={{ key: j.key, place: "pipeline" }}>{j.title}</External>
                     <span className="pcard-company">{j.company}</span>
                     <div className="pcard-foot">
                       {j.fit && <FitBadge fit={j.fit} />}

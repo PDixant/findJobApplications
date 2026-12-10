@@ -1,3 +1,4 @@
+import { logOpen } from "../api";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 // ------------------------------------------------------------------ icons
@@ -229,9 +230,12 @@ export function Drawer({ open, onClose, title, sub, foot, children }: {
   );
 }
 
-export function External({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
-  // pywebview opens target=_blank links in your normal browser.
-  return <a href={href} target="_blank" rel="noreferrer" className={className}>{children}</a>;
+export function External({ href, children, className, log }: {
+  href: string; children: ReactNode; className?: string; log?: { key: string; place: string };
+}) {
+  // pywebview opens target=_blank links in your normal browser. A posting's link also logs the open.
+  const opened = log ? () => logOpen(log.key, log.place) : undefined;
+  return <a href={href} target="_blank" rel="noreferrer" className={className} onClick={opened} onAuxClick={opened}>{children}</a>;
 }
 
 /** An empty screen is an invitation: one serif line, one sentence, one button, on the Mesh. */

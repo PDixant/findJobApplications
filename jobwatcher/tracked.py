@@ -43,8 +43,60 @@ def connect(cfg):
             id INTEGER PRIMARY KEY AUTOINCREMENT, company TEXT NOT NULL, job_keys TEXT, to_email TEXT,
             to_name TEXT, position TEXT, kind TEXT, subject TEXT, body TEXT, linkedin_note TEXT,
             attach TEXT, follow_up INTEGER DEFAULT 0, status TEXT DEFAULT 'draft', created TEXT,
-            updated TEXT, sent TEXT);""")
+            updated TEXT, sent TEXT);
+        CREATE TABLE IF NOT EXISTS opens (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, at TEXT NOT NULL, place TEXT,
+            company TEXT, title TEXT);
+        CREATE INDEX IF NOT EXISTS opens_key ON opens (key);""")
     return db
+
+
+# ----------------------------------------------------------------- postings you opened
+def log_open(cfg, key, place, company="", title="", now=None):
+    """One click on a posting's link: which posting, from which screen, and when. Its own table,
+    so a run saving the tracker can't write over it."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    db = connect(cfg)
+    try:
+        with db:
+            db.execute("INSERT INTO opens (key, at, place, company, title) VALUES (?, ?, ?, ?, ?)",
+                       (key, now.isoformat(), place[:40], company[:200], title[:300]))
+    finally:
+        db.close()
+
+
+def open_counts(cfg):
+    """{key: (times opened, last opened)}."""
+    db = connect(cfg)
+    try:
+        return {r["key"]: (r["n"], r["last"]) for r in db.execute(
+            "SELECT key, COUNT(*) AS n, MAX(at) AS last FROM opens GROUP BY key")}
+    finally:
+        db.close()
+
+
+def opens_report(cfg, days=30, now=None):
+    """What you opened lately: by day, by screen, by company, and the ones still marked New."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    since = (now - dt.timedelta(days=days)).isoformat()
+    db = connect(cfg)
+    try:
+        rows = [dict(r) for r in db.execute("SELECT key, at, place, company, title FROM opens WHERE at >= ? ORDER BY at",
+                                            (since,))]
+        jobs = {r["key"]: json.loads(r["data"]) for r in db.execute("SELECT key, data FROM jobs")}
+    finally:
+        db.close()
+    by_day, by_place, by_company, postings = Counter(), Counter(), Counter(), {}
+    for r in rows:
+        by_day[parse_date(r["at"]).astimezone().date().isoformat()] += 1
+        by_place[r["place"] or ""] += 1
+        by_company[r["company"] or ""] += 1
+        postings.setdefault(r["key"], r)
+    unmarked = [{"key": k, "company": r["company"], "title": r["title"], "opened": r["at"]}
+                for k, r in postings.items() if k in jobs and (jobs[k].get("status") or "New") == "New"]
+    return {"days": days, "opens": len(rows), "postings": len(postings), "by_day": dict(sorted(by_day.items())),
+            "by_place": dict(by_place.most_common()), "by_company": dict(by_company.most_common(15)),
+            "still_new": unmarked[::-1]}
 
 
 def get_meta(db, name, default=None):

@@ -54,6 +54,19 @@ DEFAULTS = {
     },
     # 3b. Companies from open lists of job boards
     "explore": {"enabled": True, "boards_per_run": 1000, "recheck_days": 60},
+    # 3c. Putting the best matches first
+    "ranking": {
+        "enabled": True,
+        "good_title_words": ["Frontend", "Front End", "Front-End", "Full Stack", "Full-Stack", "Fullstack", "Web",
+                             "UI", "UX", "Design Systems", "Design System", "React", "Product Engineer"],
+        "poor_title_words": ["Backend", "Back End", "Back-End", "Infrastructure", "Platform", "Data", "Machine Learning",
+                             "ML", "Security", "DevOps", "SRE", "Site Reliability", "Embedded", "Firmware",
+                             "Hardware", "Silicon", "ASIC", "Physical Design", "Mechanical", "Kernel", "Compiler",
+                             "Java", "Mobile", "iOS", "Android"],
+        "prefer_words": ["React", "TypeScript", "Next.js", "JavaScript", "Design System", "Accessibility", "CSS",
+                         "Figma", "C#", ".NET", "ASP.NET", "Node.js"],
+        "senior": "lower", "learn_from_choices": True,
+    },
     # 4. Companies' own careers websites
     "career_sites": {"enabled": True, "max_new_pages_per_site": 15},
     # 5. Tracker and timing
@@ -109,6 +122,7 @@ CONFIG_LAYOUT = {
     "places": {"skip": "locations_exclude", "region": "regions"},
     "search": {k: ("search", k) for k in DEFAULTS["search"]},
     "explore": {k: ("explore", k) for k in DEFAULTS["explore"]},
+    "ranking": {k: ("ranking", k) for k in DEFAULTS["ranking"]},
     "career_sites": {"enabled": ("career_sites", "enabled"),
                      "new_pages_per_site_per_run": ("career_sites", "max_new_pages_per_site")},
     "tracker": {"tracker_file": "excel_file", "companies_file": "companies_file",
@@ -221,7 +235,7 @@ def _from_json(doc):
     """The older flat config.json still works."""
     cfg = json.loads(json.dumps(DEFAULTS))
     for key, value in doc.items():
-        if key in ("search", "career_sites", "outreach", "explore") and isinstance(value, dict):
+        if key in ("search", "career_sites", "outreach", "explore", "ranking") and isinstance(value, dict):
             cfg[key].update(value)
         else:
             cfg[key] = value

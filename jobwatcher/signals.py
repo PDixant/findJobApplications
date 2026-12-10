@@ -121,15 +121,51 @@ WANTED_ONLY = re.compile(r"\b(prefer|preferred|nice to have|nice-to-have|bonus|i
                          r"would be great|not required)\b", re.I)
 
 
+# Section headings: the bullets under "Preferred qualifications" or "Nice to have" are wishes,
+# and the ones under "Minimum qualifications" or "What you'll bring" are asks.
+WISH_HEADING = re.compile(r"^\W*(preferred|bonus|nice[- ]to[- ]haves?|nice to have|good to have|desired|"
+                          r"additional (qualifications|skills|experience)|ideal(ly)?|extra credit|it'?s a plus|plus(es)?|pluses|you might also have|"
+                          r"even better|what would make you stand out|stand out)\b", re.I)
+ASK_HEADING = re.compile(r"^\W*(minimum|basic|required|requirements|qualifications|must[- ]haves?|what you('ll)? "
+                         r"(need|bring)|what we'?re looking for|who you are|about you|you have|you'?ll have|"
+                         r"what you have|skills|experience)\b", re.I)
+
+
+def _is_heading(line):
+    """A short line that starts a section: it ends in a colon, is in capitals, or reads like one."""
+    line = line.strip().strip("\u200b").strip()
+    if not (0 < len(line) <= 70 and len(line.split()) <= 9) or re.search(r"[.!?]$", line):
+        return False
+    letters = re.sub(r"[^A-Za-z]", "", line)
+    # A wish-list heading may go without a colon ("Preferred qualifications"); any other heading
+    # needs one, or capitals, so a bullet such as "Experience with React" isn't taken for one.
+    return line.endswith(":") or (len(letters) > 3 and letters.isupper()) or bool(WISH_HEADING.search(line))
+
+
 def years_required(text):
     """The most years of experience the posting asks for (the low end of a range such as 3 to 5),
     or None. Only sentences about experience count, and not ones that call it preferred or a
     bonus: "7+ years of experience" counts, "we've been around for 20 years" and "10+ years
-    preferred" don't."""
+    preferred" don't. Bullets under a heading such as "Preferred qualifications" don't count either."""
     if not text:
         return None
+    most, wishes = None, False
+    for line in re.split(r"\n+", text):
+        if _is_heading(line) and not YEARS.search(line):
+            # A wish-list heading starts skipping; any other heading ends it.
+            wishes = bool(WISH_HEADING.search(line.strip().strip("\u200b")))
+            continue
+        if wishes:
+            continue
+        found = _years_in(line)
+        if found is not None:
+            most = found if most is None else max(most, found)
+    return most
+
+
+def _years_in(text):
     most = None
-    for sentence in re.split(r"(?<=[.!?;])\s+|\n+|\u2022", text):
+    for sentence in re.split(r"(?<=[.!?;])\s+|\u2022", text):
         if not re.search(r"experience|\bexp\b|background in|track record", sentence, re.I):
             continue
         if WANTED_ONLY.search(sentence):

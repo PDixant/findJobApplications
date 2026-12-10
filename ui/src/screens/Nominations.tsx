@@ -90,7 +90,7 @@ export function Nominations() {
                 <tr key={x.key}>
                   <td className="col-found">{ago(x.appeared)}</td>
                   <td>
-                    <External href={x.url}><strong>{x.title}</strong></External>
+                    <External href={x.url} log={{ key: x.key, place: "nominations" }}><strong>{x.title}</strong></External>
                     <span className="sub">{x.company}{x.locations.length ? `, ${x.locations.slice(0, 2).join("; ")}` : ""}</span>
                   </td>
                   <td>

@@ -60,6 +60,14 @@ FIELDS = {
                                      "three minutes to a run and gets through the list in about 15 runs"),
         ("recheck_days", "number", "Days before a board with nothing for you is checked again"),
     ],
+    "ranking": [
+        ("enabled", "bool", "Put the best matches first, with the reasons for each score"),
+        ("good_title_words", "list", "A job with one of these in its title moves up"),
+        ("poor_title_words", "list", "A job with one of these in its title moves down. It still shows, lower in the list"),
+        ("prefer_words", "list", "A job moves up for each of these its description mentions"),
+        ("senior", "choice:lower,same", "lower = Senior and Lead roles sit lower in the list; same = no difference"),
+        ("learn_from_choices", "bool", "Learn from the jobs you mark Applied or Skipped: similar jobs move up or down"),
+    ],
     "career_sites": [
         ("enabled", "bool", "Read companies' own careers websites"),
         ("new_pages_per_site_per_run", "number", "New job pages to read per site per run"),
@@ -102,7 +110,7 @@ FIELDS = {
     ],
 }
 SECTION_TITLES = {"jobs": "Which jobs", "places": "Where", "search": "Finding new companies",
-                  "explore": "Open company lists",
+                  "explore": "Open company lists", "ranking": "Best matches first",
                   "career_sites": "Careers websites", "tracker": "Runs and alerts", "outreach": "Recruiter emails",
                   "schedule": "Automatic runs", "ai": "AI help (Claude)", "alerts": "Phone alerts"}
 
