@@ -1,10 +1,11 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, type Run, type RunMode } from "../api";
 import { setRun, toast, useLive } from "../live";
 import { n, plural, when } from "../format";
 import { Icon, Jewels, LineProgress, useDismiss } from "./bits";
 import { checkBeforeRun } from "./Update";
+import { go } from "../router";
 
 export const PHASES: Record<string, string> = {
   starting: "Starting",
@@ -193,5 +194,32 @@ export function RunControls({ lastRun, busyElsewhere }: { lastRun: string | null
         )}
       </div>
     </div>
+  );
+}
+
+
+/** The run in a corner: what it's doing and how far it has got, on every screen but Today (where the
+ *  full panel is). Clicking it goes to Today. The window title says it too. */
+export function RunPill({ hidden }: { hidden: boolean }) {
+  const { run, boards, step } = useLive();
+  const running = run?.status === "running";
+  const done = Object.keys(boards).length;
+  const share = !running ? null
+    : run.phase === "boards" && run.total ? done / run.total
+    : step && step.name === run.phase && step.total ? step.done / step.total : null;
+  const pct = share == null ? null : Math.round(Math.min(1, share) * 100);
+  useEffect(() => {
+    const base = "Pathfinder";
+    document.title = running ? `${pct != null ? `${pct}% ` : ""}${phaseText(run)} | ${base}` : base;
+    return () => { document.title = base; };
+  }, [running, pct, run]);
+  if (!running || hidden) return null;
+  const counts = run.phase === "boards" && run.total ? `${n(done)} of ${n(run.total)}`
+    : step && step.name === run.phase && step.total ? `${n(step.done)} of ${n(step.total)}` : null;
+  return (
+    <button className="run-pill" onClick={() => go("dashboard")} title="See this run on Today">
+      <span className="run-pill-text"><Jewels lit /> {phaseText(run)}{counts && <span className="num quiet"> {counts}</span>}</span>
+      <LineProgress share={share} label={phaseText(run)} />
+    </button>
   );
 }

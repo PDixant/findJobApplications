@@ -63,8 +63,16 @@ export function Dashboard() {
   const next = sch?.enabled && !sch.paused && sch.next ? `Next automatic run ${when(sch.next)}`
     : sch?.paused ? "Automatic runs are paused" : sch && !sch.enabled ? "Automatic runs are off" : "";
 
+  const running = live.run?.status === "running";
+  const status = companies.data ? (
+    <div className="dash-companies">
+      <CompanyStatus companies={companies.data}
+        onPickResult={(r) => go("companies", { result: r })}
+        onPickCompany={(c) => go("companies", { c })} />
+    </div>
+  ) : <Skeleton height={180} style={{ borderRadius: 12 }} />;
   return (
-    <div className="dashboard">
+    <div className={`dashboard ${running ? "is-running" : ""}`}>
       <section className="hero" aria-label="Your matches">
         <div className="hero-figure">
           <span className="eyebrow">Open matches</span>
@@ -83,6 +91,8 @@ export function Dashboard() {
       </section>
       <hr className="character" />
       <ErrorNote error={summary.error} />
+      {/* While a run is going, how far it has got comes first, where you'll see it. */}
+      {running && status}
 
       <div className="dash-grid">
         <section className="card" aria-labelledby="matches-title">
@@ -127,14 +137,7 @@ export function Dashboard() {
         </div>
       </div>
 
-      {companies.data && (
-        <div className="dash-companies">
-          <CompanyStatus companies={companies.data}
-            onPickResult={(r) => go("companies", { result: r })}
-            onPickCompany={(c) => go("companies", { c })} />
-        </div>
-      )}
-      {!companies.data && <Skeleton height={180} style={{ borderRadius: 12 }} />}
+      {!running && status}
     </div>
   );
 }

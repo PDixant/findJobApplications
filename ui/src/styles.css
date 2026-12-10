@@ -1230,6 +1230,7 @@ code { font-family: var(--font-mono); font-size: 0.85em; }
 .finding-other { margin-top: var(--s6); padding-top: var(--s5); border-top: 1px solid var(--line); }
 .finding-other h3 { font: 500 14px/20px var(--font-sans); margin: 0 0 var(--s3); }
 .dash-companies { margin-top: var(--s8); }
+.is-running > .dash-companies { margin: var(--s6) 0 var(--s8); } /* on top while a run is going */
 
 /* Jobs: why a job is in your matches */
 .why-matched { display: grid; gap: var(--s2); margin: 0 0 var(--s6); font: 400 14px/22px var(--font-sans); color: var(--text-secondary); }
@@ -1298,3 +1299,12 @@ table.nominations .row-actions { display: flex; flex-wrap: wrap; align-items: ce
   .an-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .an-grid { grid-template-columns: 1fr; }
 }
+
+/* the run, small, in the top corner of every screen but Today */
+.run-pill { display: grid; gap: 6px; min-width: 240px; max-width: 360px; padding: 8px 16px 10px; border: 0; border-radius: var(--r-m);
+  background: var(--surface); box-shadow: var(--edge); color: var(--text); text-align: left; cursor: pointer; }
+.run-pill:hover { box-shadow: inset 0 0 0 1px var(--text); }
+.run-pill-text { display: flex; align-items: center; gap: var(--s2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font: 500 13px/18px var(--font-sans); }
+.run-pill-text .quiet { font-weight: 400; color: var(--text-secondary); }
+@media (max-width: 720px) { .run-pill { min-width: 0; max-width: 60vw; } }
