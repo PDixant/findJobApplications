@@ -18,7 +18,8 @@ class PostingStore:
     """Every posting from every board, kept locally in SQLite. Filtering reads from here,
     so changing your rules or re-running the filters never touches the job boards."""
 
-    def __init__(self, path):
+    def __init__(self, path, keep_days=7):
+        self.keep_days = keep_days  # descriptions are kept for postings first seen within this many days
         self.db = sqlite3.connect(path, timeout=30)  # the app may be saving an edit
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
@@ -38,14 +39,17 @@ class PostingStore:
     def save_board(self, board, company, provider, postings, now, complete, first_time):
         stamp = now.isoformat()
         existing = {r["key"]: r for r in self.db.execute(
-            "SELECT key, locations, text IS NOT NULL AS has_text FROM postings WHERE board = ?", (board,))}
+            "SELECT key, locations, first_seen, text IS NOT NULL AS has_text FROM postings WHERE board = ?", (board,))}
+        # A board that sends descriptions with its list sends them on every read: a posting older
+        # than the window doesn't get its trimmed description saved again.
+        cutoff = (now - dt.timedelta(days=self.keep_days)).isoformat() if self.keep_days and self.keep_days > 0 else ""
         new = 0
         for p in postings:
             locations = json.dumps(p.get("locations") or [])
             posted = p["posted"].isoformat() if p.get("posted") else None
             old = existing.get(p["key"])
             text = None
-            if p.get("text") is not None and not (old and old["has_text"]):
+            if p.get("text") is not None and not (old and (old["has_text"] or (cutoff and (old["first_seen"] or "") < cutoff))):
                 text = zlib.compress(p["text"][:50000].encode("utf-8"))
             if old:
                 if not p.get("locations"):
@@ -89,6 +93,31 @@ class PostingStore:
     def counts(self):
         r = self.db.execute("SELECT COUNT(*), SUM(open) FROM postings").fetchone()
         return r[0] or 0, r[1] or 0
+
+    def prune(self, keep_days, keep_keys=(), now=None):
+        """Keep postings.db to about a week of detail. Postings taken down more than keep_days ago are
+        deleted. Open postings first seen more than keep_days ago lose their saved description but
+        keep their row, so the next read still knows them and they never come back as new. Jobs
+        in your tracker keep everything. Returns (deleted, descriptions dropped)."""
+        if not keep_days or keep_days <= 0:
+            return 0, 0
+        since = ((now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(days=keep_days)).isoformat()
+        self.db.execute("CREATE TEMP TABLE IF NOT EXISTS keep (key TEXT PRIMARY KEY)")
+        self.db.execute("DELETE FROM keep")
+        self.db.executemany("INSERT OR IGNORE INTO keep (key) VALUES (?)", [(k,) for k in keep_keys])
+        gone = self.db.execute("DELETE FROM postings WHERE open=0 AND closed IS NOT NULL AND closed < ?"
+                               " AND key NOT IN (SELECT key FROM keep)", (since,)).rowcount
+        dropped = self.db.execute("UPDATE postings SET text=NULL WHERE text IS NOT NULL AND first_seen < ?"
+                                  " AND key NOT IN (SELECT key FROM keep)", (since,)).rowcount
+        self.db.commit()
+        return gone, dropped
+
+    def free_share(self):
+        """How much of the file is space freed by deletions: (share, megabytes)."""
+        pages = self.db.execute("PRAGMA page_count").fetchone()[0] or 1
+        free = self.db.execute("PRAGMA freelist_count").fetchone()[0]
+        size = self.db.execute("PRAGMA page_size").fetchone()[0]
+        return free / pages, free * size / 1e6
 
     def forget_providers(self, providers):
         """Delete every saved posting from these sources. Returns how many went."""

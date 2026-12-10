@@ -1436,3 +1436,28 @@ def test_opening_a_posting_is_logged_and_counts_a_little_as_interest(tmp_path):
     assert r.learned(jobs, lambda j: [], opened=set()) == {}
     assert "company:nimbus" not in r.learned(jobs, lambda j: [], opened={"0", "1"})
     assert r.learned(jobs, lambda j: [], opened={"0", "1", "2", "3"})["company:nimbus"] > 0
+
+
+def test_saved_postings_keep_a_week_of_detail_and_never_come_back_as_new(tmp_path):
+    from jobwatcher.store import PostingStore
+    now = dt.datetime(2026, 12, 9, 12, tzinfo=dt.timezone.utc)
+    old, recent = now - dt.timedelta(days=20), now - dt.timedelta(days=2)
+    store = PostingStore(tmp_path / "p.db")
+    post = lambda k: {"key": k, "title": "Dev", "url": "u", "locations": [], "text": "React " * 50}  # noqa: E731
+    store.save_board("greenhouse:a", "A", "greenhouse", [post("a:1"), post("a:2"), post("a:3"), post("a:9")], old,
+                     complete=True, first_time=False)
+    store.save_board("greenhouse:a", "A", "greenhouse", [post("a:1"), post("a:3"), post("a:9")], old + dt.timedelta(days=1),
+                     complete=True, first_time=False)  # a:2 taken down 19 days ago
+    store.save_board("greenhouse:a", "A", "greenhouse", [post("a:1"), post("a:9"), post("a:4")], recent,
+                     complete=True, first_time=False)  # a:3 taken down 2 days ago; a:4 is new
+    gone, dropped = store.prune(7, keep_keys={"a:9"}, now=now)
+    keys = {r["key"]: r for r in store.db.execute("SELECT key, open, text IS NOT NULL AS has_text FROM postings")}
+    assert "a:2" not in keys and "a:3" in keys and gone == 1  # taken down lately: kept for now
+    assert not keys["a:1"]["has_text"] and keys["a:4"]["has_text"] and keys["a:9"]["has_text"]  # a:9 is in your tracker
+    # the old posting is still known, so reading the board again doesn't count it as new
+    assert store.save_board("greenhouse:a", "A", "greenhouse", [post("a:1"), post("a:4")], now,
+                            complete=True, first_time=False) == 0
+    # and its description, sent again with the list, isn't saved again
+    assert store.text_of("a:1") is None and store.text_of("a:4")
+    assert store.prune(0, now=now) == (0, 0)  # 0 keeps everything
+    store.close()

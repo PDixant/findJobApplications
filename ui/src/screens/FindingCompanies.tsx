@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, send } from "../api";
-import { External, useTip } from "../components/bits";
+import { Confirm, External, useTip } from "../components/bits";
 import { n, when } from "../format";
 import { toast } from "../live";
 import { go } from "../router";
@@ -211,6 +211,7 @@ function ScoreRow({ s, open, onToggle, children }: { s: Scored; open: boolean; o
  *  through here by opening each one's home page and adding its careers page. */
 export function MissingBoards({ card = false }: { card?: boolean }) {
   const list = useQuery({ queryKey: ["companies-missing"], queryFn: () => api<Missing[]>("companies/missing"), staleTime: 60_000 });
+  const client = useQueryClient();
   const [saved, setSaved] = useState<string | null>(null);
   const rows = list.data ?? [];
   if (!rows.length) return null;
@@ -224,6 +225,18 @@ export function MissingBoards({ card = false }: { card?: boolean }) {
         { label: "Show the folder", run: () => { void send("folder/open", "POST"); } });
     } catch (e) {
       toast(e instanceof Error ? e.message : "That didn't save. Try again.", "bad");
+    }
+  }
+
+  async function removeAll() {
+    try {
+      const r = await send<{ count: number; file: string }>("companies/missing/remove", "POST");
+      await client.invalidateQueries({ queryKey: ["companies-missing"] });
+      await client.invalidateQueries({ queryKey: ["companies"] });
+      toast(r.count ? `Removed ${plural(r.count, "company", "companies")}. They're kept in ${r.file}, so any of them can be added back.`
+        : "Nothing to remove: each of these has a job in your tracker.", "good");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "That didn't work. Try again.", "bad");
     }
   }
 
@@ -251,6 +264,8 @@ export function MissingBoards({ card = false }: { card?: boolean }) {
         <button type="button" className="button small" onClick={save}>Save as spreadsheet</button>
         <button type="button" className="button small" onClick={copy}>Copy list</button>
         {saved && <span className="hint">Saved as {saved} in your Pathfinder folder.</span>}
+        <Confirm label="Remove these companies" yes={`Remove ${plural(rows.length, "company", "companies")}`} onYes={removeAll}
+          question={`Take these ${plural(rows.length, "company", "companies")} out of your company list? Any with a job in your tracker stay. The rest are saved to companies_removed.csv first, so you can add them back.`} />
       </div>
       <div className="table-wrap">
         <table className="data compact missing-table">

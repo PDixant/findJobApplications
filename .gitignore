@@ -67,3 +67,4 @@ companies.csv.old
 .jobwatcher-version
 *.updating
 packaging/version_info.txt
+companies_removed.csv

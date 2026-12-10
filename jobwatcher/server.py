@@ -1001,11 +1001,14 @@ def create_app(token, dev=False, schedule=False):
         return {"key": key, "text": text, "url": row["url"]}
 
     @app.get("/api/postings")
-    def postings(q: str = "", where: str = "", status: str = "open", page: int = 1, size: int = 100):
+    def postings(q: str = "", where: str = "", status: str = "open", page: int = 1, size: int = 100, days: int = 0):
         cfg = config_or_fail()
         size = max(10, min(size, 500))
         page = max(1, page)
         clauses, params = [], []
+        if days > 0:  # first seen within the last few days
+            clauses.append("first_seen >= ?")
+            params.append((dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat())
         if status == "open":
             clauses.append("open=1")
         elif status == "closed":
@@ -1065,6 +1068,8 @@ def create_app(token, dev=False, schedule=False):
                        ("system", "Job system"), ("looked_up", "Looked up"), ("careers_url", "Careers page"),
                        ("home_page", "Home page")]
 
+    REMOVED_FILE = "companies_removed.csv"
+
     @app.get("/api/companies/missing")
     def companies_missing():
         """Watched companies Pathfinder can't read jobs from, and why."""
@@ -1089,6 +1094,40 @@ def create_app(token, dev=False, schedule=False):
             tmp.unlink(missing_ok=True)
             raise HTTPException(409, f"{MISSING_FILE} is open in another program. Close it and try again.") from None
         return {"path": str(path), "file": MISSING_FILE, "count": len(found)}
+
+    @app.post("/api/companies/missing/remove")
+    def remove_companies_missing():
+        """Take the companies Pathfinder can't read jobs from out of your company list. They're
+        written to companies_removed.csv first, so any of them can be added back."""
+        cfg = config_or_fail()
+        jobs = files.jobs(cfg)
+        with_jobs = {j.get("company") for j in jobs.values() if j.get("open")}
+        out = {}
+
+        def change():
+            fresh = load_company_rows(cfg)
+            gone = {m["company"] for m in companies_without_boards(fresh, files.state())} - with_jobs
+            removed = [r for r in fresh if r["company"] in gone and r.get("region") != "From config file"]
+            if removed:
+                path = BASE / REMOVED_FILE
+                new_file = not path.exists()
+                columns = list(removed[0].keys())
+                with open(path, "a", newline="", encoding="utf-8-sig") as f:
+                    w = csv.DictWriter(f, fieldnames=["removed"] + columns, extrasaction="ignore")
+                    if new_file:
+                        w.writeheader()
+                    today = dt.date.today().isoformat()
+                    for r in removed:
+                        w.writerow({"removed": today, **r})
+                save_company_rows(cfg, [r for r in fresh if r not in removed])
+            out["removed"] = [r["company"] for r in removed]
+        if not companies_file.try_change(change):
+            raise HTTPException(409, "A run is using your company list. Try again when it finishes.")
+        files.forget("companies")
+        if out["removed"]:
+            log.info("Removed %d companies Pathfinder couldn't read jobs from (kept in %s).",
+                     len(out["removed"]), REMOVED_FILE)
+        return {"count": len(out["removed"]), "file": REMOVED_FILE, "companies": out["removed"]}
 
     @app.patch("/api/companies")
     def edit_company(name: str, body: dict = Body(...)):

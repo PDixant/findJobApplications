@@ -95,6 +95,7 @@ DEFAULTS = {
     "postings_db": "postings.db",
     "all_postings_csv": "all_postings.csv",
     "all_postings_hours": 24,
+    "keep_postings_days": 7,
     "request_delay_seconds": 0,
     "host_min_interval_seconds": {},
     "website_seconds_between_requests": 1.0,
@@ -152,7 +153,7 @@ CONFIG_LAYOUT = {
                  "site_seconds_between_requests": "host_min_interval_seconds",
                  "website_seconds_between_requests": "website_seconds_between_requests",
                  "postings_db": "postings_db", "all_postings_csv": "all_postings_csv",
-                 "all_postings_hours": "all_postings_hours"},
+                 "all_postings_hours": "all_postings_hours", "keep_postings_days": "keep_postings_days"},
 }
 
 

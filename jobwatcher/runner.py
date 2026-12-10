@@ -505,10 +505,11 @@ def _run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, o
     elif targeted:
         rows = [r for r in rows if r["company"] in set(only)]
 
-    store = PostingStore(BASE / cfg.get("postings_db", "postings.db"))
+    store = PostingStore(BASE / cfg.get("postings_db", "postings.db"), float(cfg.get("keep_postings_days", 7)))
     gone = store.forget_providers(DROPPED_SOURCES)
     if gone:
         log.info("Removed %d saved postings from job feeds Pathfinder no longer reads.", gone)
+    share = megabytes = 0
     try:
         stats = Counter()
         if not offline:  # step 1: download
@@ -545,9 +546,24 @@ def _run_once(cfg, since_check=False, hours=None, verify=False, refresh=False, o
             if hours_kept and previous:  # never shorter than the gap since the last run
                 hours_kept = max(hours_kept, (now - previous).total_seconds() / 3600 + 1)
             store.export_csv(BASE / csv_name, set(state["jobs"]), hours=hours_kept, now=now)
+        keep_days = float(cfg.get("keep_postings_days", 7))
+        gone, dropped = store.prune(keep_days, set(state["jobs"]), now)
+        if gone or dropped:
+            log.info("Saved postings trimmed to %g days: %d taken-down postings deleted, %d older descriptions "
+                     "dropped (their postings are kept so they never come back as new).", keep_days, gone, dropped)
+        share, megabytes = store.free_share()
         saved_total, saved_open = store.counts()
     finally:
         store.close()
+    if megabytes >= 20:
+        # Give the freed space back to the disk. Skipped quietly if the app is busy with the file.
+        try:
+            db = sqlite3.connect(BASE / cfg.get("postings_db", "postings.db"), timeout=5)
+            db.execute("VACUUM")
+            db.close()
+            log.info("postings.db made smaller: %.0f MB given back.", megabytes)
+        except sqlite3.Error as exc:
+            log.info("postings.db wasn't made smaller this time (%s); trying again next run.", exc)
 
     report = []
     if window_start:

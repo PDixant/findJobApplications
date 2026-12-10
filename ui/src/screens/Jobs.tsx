@@ -627,6 +627,7 @@ function Postings() {
   const [q, setQ] = useState("");
   const [where, setWhere] = useState("");
   const [status, setStatus] = useState("open");
+  const [span, setSpan] = useState<"week" | "all">("week");
   const [page, setPage] = useState(1);
   const [debounced, setDebounced] = useState({ q: "", where: "" });
   useEffect(() => {
@@ -635,9 +636,9 @@ function Postings() {
   }, [q, where]);
   const [size, setSize] = usePageSize();
   const postings = useQuery({
-    queryKey: ["postings", debounced, status, page, size],
+    queryKey: ["postings", debounced, status, page, size, span],
     queryFn: () => api<PostingPage>(`postings?${new URLSearchParams({
-      q: debounced.q, where: debounced.where, status, page: String(page), size: String(size),
+      q: debounced.q, where: debounced.where, status, page: String(page), size: String(size), days: span === "week" ? "7" : "0",
     })}`),
     placeholderData: keepPreviousData,
   });
@@ -665,9 +666,15 @@ function Postings() {
             <button key={v} aria-pressed={status === v} onClick={() => { setStatus(v); setPage(1); }}>{label}</button>
           ))}
         </div>
+        <div className="segmented" role="group" aria-label="First seen">
+          {([["week", "Past week"], ["all", "Any time"]] as const).map(([v, label]) => (
+            <button key={v} aria-pressed={span === v} onClick={() => { setSpan(v); setPage(1); }}>{label}</button>
+          ))}
+        </div>
         <span className="toolbar-end">{data && <span className="num">{plural(data.total, "posting")}, newest first</span>}</span>
       </div>
-      <p className="hint" style={{ marginBottom: 16 }}>Every posting from every board is kept here, matched or not.</p>
+      <p className="hint" style={{ marginBottom: 16 }}>Every posting from every board, matched or not. Details are kept for a
+        week: after that, postings taken down are deleted and older ones keep only their title and link, so the file stays small.</p>
       <ErrorNote error={postings.error} />
       {!data ? <TableSkeleton /> : data.rows.length ? (
         <Table label="All saved postings" data={data.rows} columns={columns} rowKey={(p) => p.key} sortable={false} />

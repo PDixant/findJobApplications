@@ -24,7 +24,7 @@ from jobwatcher.server import create_app  # noqa: E402
 HOME = jw.BASE
 TOKEN = "test-token"
 FILES = ("companies.csv", "job_watcher_state.json", "postings.db", "postings.db-wal", "postings.db-shm",
-         "job_tracker.xlsx", "all_postings.csv", "job_watcher_state.before-database.json")
+         "job_tracker.xlsx", "all_postings.csv", "job_watcher_state.before-database.json", "companies_removed.csv")
 FRESH = jw.dt.datetime.now(jw.dt.timezone.utc) - jw.dt.timedelta(hours=2)
 SLOW = threading.Event()
 
@@ -806,3 +806,18 @@ def test_companies_without_a_board_can_be_saved_and_each_has_a_home_page(client)
         sheet = list(csv.DictReader(f))
     assert [r["Company"] for r in sheet] == [m["company"] for m in missing]
     assert set(sheet[0]) == {"Company", "Region", "Priority", "Why", "Job system", "Looked up", "Careers page", "Home page"}
+
+
+def test_companies_with_nothing_to_read_can_be_removed_and_are_kept_to_add_back(client):
+    missing = [m["company"] for m in client.get("/api/companies/missing").json()]
+    before = {c["company"] for c in client.get("/api/companies").json()}
+    assert missing and "Maple Co" not in missing
+    r = client.post("/api/companies/missing/remove").json()
+    assert sorted(r["companies"]) == sorted(missing) and r["count"] == len(missing)
+    after = {c["company"] for c in client.get("/api/companies").json()}
+    assert after == before - set(missing) and client.get("/api/companies/missing").json() == []
+    with open(HOME / "companies_removed.csv", encoding="utf-8-sig") as f:
+        kept = list(csv.DictReader(f))
+    assert sorted(k["company"] for k in kept) == sorted(missing) and kept[0]["removed"] and "board" in kept[0]
+    # saved postings: the past week, or any time
+    assert client.get("/api/postings", params={"days": 7}).json()["total"] == client.get("/api/postings").json()["total"]
