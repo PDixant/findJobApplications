@@ -14,7 +14,6 @@ Everything in detail. New here? Start with the [README](../README.md).
 
 - **Every company, every run.** Each company's job board is read through its public feed, usually in one request. For a company whose board isn't known yet, Pathfinder reads its careers page, which usually names the board.
 - **Two lists.** Every open posting is saved in `postings.db` (and `all_postings.csv` for Excel, which lists only postings first seen in the last 24 hours, or since the run before if that was longer ago, so it stays small; change that with `all_postings_hours` under `[advanced]`, or set `all_postings_csv = ""` to stop writing it). Only postings that pass your filters become your **matches**. Filtering happens on your computer, so after changing a filter, **Re-filter saved postings** (offered right after you save, and under **Other ways to run**) applies it instantly without asking any website again.
-- **Nominations.** **Jobs → Nominations** lists jobs from the last week with one of your titles that missed being a match on exactly one soft check: listed as remote or with no place (so not in one of your regions), a description naming none of your skills, or asking for up to two more years than you set. Each says why it was held back. **Add to my matches** puts it in your tracker; **Not for me** hides it for good. Places you skip, titles you skip and bigger gaps are never nominated.
 - **Why it's here.** Open any match to see which of your titles, regions and skills it matched, so you can tune your filters.
 - **A week of detail.** `postings.db` keeps descriptions for a week. After each run, postings taken down more than 7 days ago are deleted, and open postings first seen more than 7 days ago keep only their title, place and link: enough for Pathfinder to know them, so they never come back as new. Jobs in your tracker keep everything. When enough space is freed, the file is made smaller. Change the window with `keep_postings_days` under `[advanced]` (0 keeps everything). **Jobs → All saved postings** shows the past week, or **Any time**.
 - **Best matches first.** Every match gets a score from plain rules, no AI: title words (front end, full stack and web move a job up; backend, platform, data or hardware move it down), Senior or Lead roles (lower), the years it asks against yours, how many of your skills the description mentions, your regions in the order you listed them, recruiting agencies (lower), a listed pay range, and reposted or long-open jobs. **Match** shows the score with its biggest reason, and opening a job lists every reason. **Best match** and **Newest** switch the order. Tune it under **Settings → Which jobs → Best matches first**.
@@ -182,6 +181,16 @@ Applying and then writing to a recruiter usually gets more attention than applyi
 
 > [!NOTE]
 > Nothing is ever sent for you. Fill in `about_me.md` first (copy `about_me.example.md`), and put your resume in the folder as `resume.pdf`.
+
+## Analytics
+
+**Analytics**, under Manage, charts what Pathfinder knows, for the last 14, 30 or 90 days. Everything is counted from files on your computer.
+
+- **Your matches:** new matches a day; open matches by Match score, by place and by level; which list their companies came from (yours, web search or the open company list); and the companies with the most Good or Strong matches. A job posted several times counts once.
+- **What you did:** from match to opened, applied, interviewing and offer, and the postings you opened each day. Opened counts postings opened from Pathfinder; the rest come from the status you set.
+- **Runs and job boards:** postings first seen each day; what happened to each company on the last run; and, for your last 20 runs, new matches, new postings, minutes and boards paused because a site asked Pathfinder to slow down.
+
+How each web search is doing is on **Companies → Finding new companies**: per search, the companies it added, how many are readable, their matches, Good or Strong matches, and how many you opened and applied to.
 
 ## Pipeline and follow-ups
 

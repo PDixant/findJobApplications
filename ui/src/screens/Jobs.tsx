@@ -11,26 +11,23 @@ import { Pager, Table, TableSkeleton, usePageSize } from "../components/Table";
 import { ago, day, foundAt, fromRun, n, plural, when, withinDay } from "../format";
 import { loadPrefs, savePrefs, useEditJob, useJobs, useMeta, useSummary } from "../queries";
 import { go, useRoute } from "../router";
-import { Nominations, useNominations } from "./Nominations";
 import { useRunActions } from "../components/RunControls";
 
 /** Jobs: your matches, or every saved posting. The tabs share one header so the line can slide. */
-export function JobsScreen({ view }: { view: "jobs" | "postings" | "nominations" }) {
+export function JobsScreen({ view }: { view: "jobs" | "postings" }) {
   const jobs = useJobs();
   const summary = useSummary();
-  const nominations = useNominations();
   return (
     <>
       <header className="page-head with-tabs">
         <h1>Jobs</h1>
         <Tabs label="Jobs views" active={view} onPick={(v) => go(v)} items={[
           { id: "jobs", label: "Your matches", count: jobs.data ? n(jobs.data.filter((j) => j.open).length) : "" },
-          { id: "nominations", label: "Nominations", count: nominations.data ? n(nominations.data.length) : "" },
           { id: "postings", label: "All saved postings", count: summary.data ? n(summary.data.postings.open) : "" },
         ]} />
       </header>
       <hr className="character" style={{ marginBottom: 32 }} />
-      {view === "jobs" ? <Matches /> : view === "nominations" ? <Nominations /> : <Postings />}
+      {view === "jobs" ? <Matches /> : <Postings />}
     </>
   );
 }
@@ -358,7 +355,7 @@ function WhyMatched({ job }: { job: Job }) {
     return (
       <p className="why-matched">
         <span className="eyebrow">Why it's here</span>
-        <span>You added it from Nominations. It was held back because: {job.nominated}.</span>
+        <span>You added it yourself. It was held back because: {job.nominated}.</span>
       </p>
     );
   }

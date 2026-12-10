@@ -19,15 +19,16 @@ import { Settings } from "./screens/Settings";
 import { Activity } from "./screens/Activity";
 import { Outreach, useOutreach } from "./screens/Outreach";
 import { Pipeline, usePipeline } from "./screens/Pipeline";
+import { Analytics } from "./screens/Analytics";
 
 // One paint per screen. Structural is the default; the application journey wears Nori; Settings is ink.
 // A paint chosen in Settings, Appearance replaces this and is worn on every screen.
 const PAINT: Partial<Record<Screen, string>> = { pipeline: "nori", outreach: "nori", settings: "sumi" };
 // Screens built around wide tables and boards get more room; the rest keep Kanso's 1200 px measure.
-const WIDE = new Set<Screen>(["jobs", "postings", "nominations", "pipeline", "companies"]);
+const WIDE = new Set<Screen>(["jobs", "postings", "pipeline", "companies", "analytics"]);
 const TITLES: Record<Screen, string> = {
-  dashboard: "Today", jobs: "Jobs", postings: "Jobs", nominations: "Jobs", pipeline: "Pipeline", outreach: "Outreach",
-  companies: "Companies", activity: "Activity", settings: "Settings",
+  dashboard: "Today", jobs: "Jobs", postings: "Jobs", pipeline: "Pipeline", outreach: "Outreach",
+  companies: "Companies", analytics: "Analytics", activity: "Activity", settings: "Settings",
 };
 
 type NavItem = { screen: Screen; label: string; count?: number; also?: Screen[] };
@@ -94,7 +95,7 @@ export function App() {
   const groups: { label: string; items: NavItem[] }[] = [
     { label: "Find", items: [
       { screen: "dashboard", label: "Today" },
-      { screen: "jobs", label: "Jobs", count: summary.data?.jobs.open, also: ["postings", "nominations"] },
+      { screen: "jobs", label: "Jobs", count: summary.data?.jobs.open, also: ["postings"] },
       { screen: "companies", label: "Companies", count: companies.data?.length },
     ] },
     { label: "Apply", items: [
@@ -103,6 +104,7 @@ export function App() {
         count: outreach.data?.companies.filter((c) => ["to_write", "follow_up", "drafts"].includes(c.stage)).length || undefined },
     ] },
     { label: "Manage", items: [
+      { screen: "analytics", label: "Analytics" },
       { screen: "activity", label: "Activity" },
       { screen: "settings", label: "Settings" },
     ] },
@@ -141,7 +143,8 @@ export function App() {
           )}
           {meta.data?.code_changed && <RestartNotice canRestart={Boolean(meta.data.can_restart)} />}
           {route.screen === "dashboard" && <Dashboard />}
-          {(route.screen === "jobs" || route.screen === "postings" || route.screen === "nominations") && <JobsScreen view={route.screen} />}
+          {(route.screen === "jobs" || route.screen === "postings") && <JobsScreen view={route.screen} />}
+          {route.screen === "analytics" && <Analytics />}
           {route.screen === "companies" && <Companies />}
           {route.screen === "settings" && <Settings />}
           {route.screen === "outreach" && <Outreach />}

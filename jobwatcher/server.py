@@ -26,13 +26,13 @@ from .companies import *  # noqa: F401,F403
 from .tracker import *  # noqa: F401,F403
 from .tracked import *  # noqa: F401,F403
 from .discovery import (add_company, bring_back_search, companies_without_boards, home_page, import_companies,
-                        search_matches)
+                        search_funnel)
 from .openlists import progress as explore_progress
 from .runner import run_once, refresh_scores
 from .scheduler import Scheduler
-from .filters import Rules, find_nominations, level_for
+from .filters import Rules
 from .ranking import Ranker, same_job_groups
-from .store import PostingStore
+from . import analytics
 from . import ai, alerts, feedback, outreach_app, referrals, signals, system, updates
 from . import __version__
 from . import keys as keystore
@@ -630,14 +630,18 @@ def create_app(token, dev=False, schedule=False):
                 if "results" in p and p["query"] not in latest:
                     latest[p["query"]] = {"at": run["at"], "results": p["results"]}
         running = [q["query"] for q in search_queries(cfg, retired=retired)]
+        tracked = files.jobs(cfg)
+        _, _, opened, ranks = ranked(cfg, tracked) if scores else ({}, {}, {}, {})
+        rows = files.company_rows(cfg)
         searches = []
         for query in running + [q for q in retired if q not in running]:
             sc = scores.get(query, {})
             searches.append({
                 "query": query, "retired": (retired.get(query) or {}).get("reason"),
                 "retired_at": (retired.get(query) or {}).get("at"),
-                **{k: sc.get(k, 0) for k in ("runs", "results", "boards", "new", "overlap")},
-                "matches": search_matches(state, sc), "companies": (sc.get("companies") or [])[-8:],
+                **{k: sc.get(k, 0) for k in ("runs", "results", "boards", "new", "overlap", "queries")},
+                **search_funnel(sc, tracked, ranks, opened, state.get("companies") or {}, rows),
+                "first_run": sc.get("first_run"), "companies": (sc.get("companies") or [])[-8:],
                 "last": latest.get(query)})
         return {"days": search_days(history, log_text=log_text), "last": history[-1] if history else None,
                 "last_skip": st.get("last_skip"), "enabled": bool(cfg["search"]["enabled"]),
@@ -664,60 +668,6 @@ def create_app(token, dev=False, schedule=False):
         finally:
             held.release()
         return {"ok": True}
-
-    nominations_cache = {}
-
-    def nominations_for(cfg):
-        """Nominations, worked out again only when the saved postings, your tracker, your settings
-        or your Not-for-me list change."""
-        path = db_path(cfg)
-        if not path.exists():
-            return []
-        skip = set(json.loads(meta_value(cfg, "nominations_skipped", "[]") or "[]"))
-        tracked = files.jobs(cfg)
-        stamp = (path.stat().st_mtime, json.dumps(cfg, sort_keys=True, default=str), len(skip), len(tracked))
-        if nominations_cache.get("stamp") != stamp:
-            store = PostingStore(path)
-            try:
-                found = find_nominations(store, set(tracked), Rules(cfg), dt.datetime.now(dt.timezone.utc), skip)
-            finally:
-                store.close()
-            nominations_cache.update(stamp=stamp, list=found)
-        return nominations_cache["list"]
-
-    @app.get("/api/nominations")
-    def nominations():
-        """Jobs with one of your titles that just missed being a match, and why."""
-        return nominations_for(config_or_fail())
-
-    @app.post("/api/nominations/add")
-    def add_nomination(key: str):
-        """You want this one after all: it joins your matches, marked with why it was held back."""
-        cfg = config_or_fail()
-        n = next((x for x in nominations_for(cfg) if x["key"] == key), None)
-        if n is None:
-            raise HTTPException(404, "That job is no longer a nomination. It may have closed or be in your matches already.")
-        now = dt.datetime.now(dt.timezone.utc).isoformat()
-        job = {"key": key, "company": n["company"], "provider": n["provider"], "title": n["title"],
-               "locations": n["locations"], "region": n["region"] or "Nominated", "stack": n["stack"],
-               "url": n["url"], "posted": n["posted"], "found": now, "status": "New", "notes": "",
-               "open": True, "level": level_for(n["title"]), "nominated": n["why"]}
-        if not add_job(cfg, key, job):
-            raise HTTPException(409, "That job is already in your matches.")
-        nominations_cache.clear()
-        hub.publish("job_changed", {"key": key})
-        return job
-
-    @app.post("/api/nominations/skip")
-    def skip_nomination(key: str):
-        """Not for you: it won't be nominated again."""
-        cfg = config_or_fail()
-        skip = json.loads(meta_value(cfg, "nominations_skipped", "[]") or "[]")
-        if key not in skip:
-            skip.append(key)
-            set_meta_value(cfg, "nominations_skipped", json.dumps(skip[-3000:]))
-        nominations_cache.clear()
-        return {"skipped": key}
 
     @app.post("/api/restart")
     def restart():
@@ -780,19 +730,40 @@ def create_app(token, dev=False, schedule=False):
             "busy_elsewhere": not runs.active() and lock_held_elsewhere(),
         }
 
+    def ranked(cfg, tracked):
+        """Signals, history, how many times each was opened, and the Match score, for tracked jobs."""
+        ranker = Ranker(cfg)
+        found, history = job_signals.for_jobs(cfg, tracked, ranker)
+        opened = open_counts(cfg)
+        weights = ranker.learned(tracked.values(), lambda j: ((found.get(j["key"]) or {}).get("rank") or {}).get("words") or [],
+                                 opened=set(opened))
+        ranks = {k: ranker.score(j, found.get(k) or {}, history.get(k), weights) for k, j in tracked.items()}
+        return found, history, opened, ranks
+
+    @app.get("/api/analytics")
+    def analytics_page(days: int = 30):
+        """Charts: your matches, what you did with them, and how runs and job boards are doing."""
+        cfg = config_or_fail()
+        days = max(7, min(days, 90))
+        tracked = files.jobs(cfg)
+        _, _, _, ranks = ranked(cfg, tracked)
+        db = postings_db(cfg)
+        try:
+            per_day = analytics.postings_by_day(db, days=days) if db is not None else {}
+        finally:
+            if db is not None:
+                db.close()
+        return analytics.build(tracked, ranks, opens_since(cfg, days), per_day, run_history(cfg, 20),
+                               files.state().get("companies") or {}, files.company_rows(cfg), days=days)
+
     @app.get("/api/jobs")
     def jobs():
         cfg = config_or_fail()
         scores = {r["company"]: (r.get("score", ""), r.get("tier", "")) for r in files.company_rows(cfg)}
         tracked = files.jobs(cfg)
         years_rules = Rules(cfg)
-        ranker = Ranker(cfg)
-        found, history = job_signals.for_jobs(cfg, tracked, ranker)
+        found, history, opened, ranks = ranked(cfg, tracked)
         known = referrals.counts(cfg, {j.get("company", "") for j in tracked.values()})
-        opened = open_counts(cfg)
-        weights = ranker.learned(tracked.values(), lambda j: ((found.get(j["key"]) or {}).get("rank") or {}).get("words") or [],
-                                 opened=set(opened))
-        ranks = {k: ranker.score(j, found.get(k) or {}, history.get(k), weights) for k, j in tracked.items()}
         same = same_job_groups(tracked.values(), ranks)
         out = []
         for j in tracked.values():

@@ -75,6 +75,16 @@ def open_counts(cfg):
         db.close()
 
 
+def opens_since(cfg, days=30, now=None):
+    """[(key, at)] for every posting you opened in the last `days` days."""
+    since = ((now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(days=days + 1)).isoformat()
+    db = connect(cfg)
+    try:
+        return [(r["key"], r["at"]) for r in db.execute("SELECT key, at FROM opens WHERE at >= ?", (since,))]
+    finally:
+        db.close()
+
+
 def opens_report(cfg, days=30, now=None):
     """What you opened lately: by day, by screen, by company, and the ones still marked New."""
     now = now or dt.datetime.now(dt.timezone.utc)

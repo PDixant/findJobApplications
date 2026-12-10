@@ -21,6 +21,8 @@ type Hit = { url: string; title: string; board: string; outcome: "added" | "watc
 type Scored = {
   query: string; retired: string | null; retired_at: string | null; runs: number; results: number; boards: number;
   new: number; overlap: number; matches: number; companies: string[]; last: { at: string; results: Hit[] } | null;
+  queries: number; readable: number; open_matches: number; good: number; opened: number; applied: number;
+  last_match: string | null; first_run: string | null;
 };
 type Missing = { company: string; region: string; reason: "no_page" | "no_jobs"; why: string; system: string;
   looked_up: string; careers_url: string; home_page: string };
@@ -129,8 +131,11 @@ function SearchScores({ data }: { data: Discovery }) {
   return (
     <details className="finding-last">
       <summary>How each search is doing ({n(running.length)} running{retired.length ? `, ${n(retired.length)} taken out` : ""})</summary>
+      <SearchTotals searches={running} />
       <p className="hint">
-        Totals over every run. <strong>Already watched</strong> counts results that were companies you watch, or that an earlier search had.{" "}
+        Each search, from the companies it added to the jobs you went for. <strong>Readable</strong>: companies Pathfinder
+        can read jobs from. <strong>Good</strong>: matches scored Good or Strong. <strong>Opened</strong> and <strong>Applied</strong>:
+        matches you opened from Pathfinder, and ones you marked Applied or later, so marking them keeps this honest.{" "}
         {data.remove_weak
           ? `A search with no new companies in ${judge} runs, or whose companies haven't had a job for you in ${judge * 2}, is taken out. You can bring it back below.`
           : "Searches aren't taken out automatically (Settings, Finding companies)."}
@@ -138,18 +143,21 @@ function SearchScores({ data }: { data: Discovery }) {
       <div className="table-wrap">
         <table className="data compact search-scores">
           <thead><tr><th>Search</th><th className="num-col">Runs</th><th className="num-col">New companies</th>
-            <th className="num-col">Already watched</th><th className="num-col">Matches</th><th><span className="sr-only">Results</span></th></tr></thead>
+            <th className="num-col">Readable</th><th className="num-col">Matches</th><th className="num-col">Good</th>
+            <th className="num-col">Opened</th><th className="num-col">Applied</th><th><span className="sr-only">Results</span></th></tr></thead>
           <tbody>
-            {running.map((s) => {
+            {[...running].sort((a, b) => b.good - a.good || b.matches - a.matches || b.new - a.new).map((s) => {
               const q = shortQuery(s.query);
-              const share = s.results ? Math.round((s.overlap / s.results) * 100) : 0;
               return (
                 <ScoreRow key={s.query} s={s} open={open === s.query} onToggle={() => setOpen(open === s.query ? null : s.query)}>
                   <td title={s.query}><span className="finding-sites">{q.sites || "Yours"}</span> {q.rest}</td>
                   <td className="num-col">{n(s.runs)}</td>
                   <td className="num-col">{n(s.new)}</td>
-                  <td className="num-col">{s.results ? `${share}%` : "–"}</td>
+                  <td className="num-col" title={s.new ? `${Math.round((s.readable / s.new) * 100)}% of the companies it added` : undefined}>{n(s.readable)}</td>
                   <td className="num-col">{n(s.matches)}</td>
+                  <td className="num-col">{n(s.good)}</td>
+                  <td className="num-col">{n(s.opened)}</td>
+                  <td className="num-col">{n(s.applied)}</td>
                 </ScoreRow>
               );
             })}
@@ -174,6 +182,20 @@ function SearchScores({ data }: { data: Discovery }) {
   );
 }
 
+/** Every running search together: what web search has brought you so far. */
+function SearchTotals({ searches }: { searches: Scored[] }) {
+  const sum = (k: keyof Scored) => searches.reduce((t, s) => t + (Number(s[k]) || 0), 0);
+  const added = sum("new");
+  if (!added) return null;
+  const steps: [string, number][] = [["companies added", added], ["readable", sum("readable")], ["matches", sum("matches")],
+    ["good matches", sum("good")], ["opened", sum("opened")], ["applied", sum("applied")]];
+  return (
+    <ol className="search-funnel" aria-label="What your searches have found">
+      {steps.map(([label, value]) => <li key={label}><span className="num">{n(value)}</span> {label}</li>)}
+    </ol>
+  );
+}
+
 function ScoreRow({ s, open, onToggle, children }: { s: Scored; open: boolean; onToggle: () => void; children: React.ReactNode }) {
   const hits = s.last?.results ?? [];
   return (
@@ -190,8 +212,13 @@ function ScoreRow({ s, open, onToggle, children }: { s: Scored; open: boolean; o
       </tr>
       {open && (
         <tr className="search-results-row">
-          <td colSpan={6}>
-            <p className="hint">{hits.length} results on {when(s.last!.at)}{s.companies.length ? `. Companies it found: ${s.companies.join(", ")}` : ""}.</p>
+          <td colSpan={9}>
+            <p className="hint">
+              {s.queries ? `Used ${plural(s.queries, "web search", "web searches")} since you updated, ` : ""}
+              {s.results ? `${Math.round((s.overlap / s.results) * 100)}% of its results were companies you already watch. ` : ""}
+              {s.last_match ? `Its newest match came ${when(s.last_match)}. ` : "None of its companies has had a match yet. "}
+              {hits.length} results on {when(s.last!.at)}{s.companies.length ? `. Companies it found lately: ${s.companies.join(", ")}` : ""}.
+            </p>
             <ol className="search-results">
               {hits.map((h, i) => (
                 <li key={i} className={`outcome-${h.outcome}`}>

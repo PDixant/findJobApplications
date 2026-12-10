@@ -790,47 +790,6 @@ def test_greenhouse_reads_the_list_without_descriptions(monkeypatch):
     assert asked[-1][0] == "https://boards-api.greenhouse.io/v1/boards/acme/jobs/7"
 
 
-def test_nominations_are_jobs_that_missed_by_one_soft_check(tmp_path):
-    """Nominations: one of your titles, from the last week, missing exactly one soft check
-    (a remote or unlisted place, none of your skills, or up to two more years than you allow)."""
-    import datetime as dt
-    from jobwatcher.filters import Rules, find_nominations
-    from jobwatcher.store import PostingStore
-    cfg = jw.load_config()
-    rules = Rules({**cfg, "titles_include": ["Frontend", "Full Stack"], "titles_exclude": ["Staff"],
-                   "stack_keywords": ["React", "TypeScript"], "require_stack_match": True,
-                   "locations_exclude": ["India"], "years_experience": 5, "years_over_ok": 1,
-                   "too_many_years": "skip",
-                   "regions": [{"name": "Canada - BC", "match": ["Vancouver", "BC"]}]})
-    now = dt.datetime(2026, 11, 29, 12, tzinfo=dt.timezone.utc)
-    store = PostingStore(tmp_path / "postings.db")
-    good = "We use React and TypeScript."
-    p = lambda key, title, locs, text, days=1: {"key": key, "title": title, "locations": locs, "url": f"https://x/{key}",
-                                                "posted": now - dt.timedelta(days=days), "text": text}
-    store.save_board("greenhouse:acme", "Acme", "greenhouse", [
-        p("match", "Frontend Engineer", ["Vancouver, BC"], good),                       # a match, not a nomination
-        p("remote", "Frontend Engineer", ["Remote - US"], good),                        # places
-        p("noplace", "Full Stack Developer", [], good),                                 # places
-        p("skills", "Frontend Engineer", ["Vancouver"], "We use Angular and Java."),    # skills
-        p("years", "Full Stack Engineer", ["Vancouver"], good + " 8+ years of experience required."),  # years
-        p("toomany", "Full Stack Engineer", ["Vancouver"], good + " 10+ years of experience required."),
-        p("two", "Frontend Engineer", ["Remote"], "We use Angular."),                   # missed two checks
-        p("india", "Frontend Engineer", ["Bengaluru, India"], good),                    # a place you skip
-        p("toronto", "Frontend Engineer", ["Toronto, ON"], good),                       # a definite other place
-        p("staff", "Staff Frontend Engineer", ["Remote"], good),                        # skipped title
-        p("old", "Frontend Engineer", ["Remote"], good, days=9),                        # older than a week
-        p("other", "Data Scientist", ["Remote"], good),                                 # not your title
-    ], now, complete=True, first_time=False)
-    got = {n["key"]: n for n in find_nominations(store, set(), rules, now, skip={"skipme"})}
-    assert set(got) == {"remote", "noplace", "skills", "years"}
-    assert got["remote"]["kind"] == "places" and "Remote - US" in got["remote"]["why"]
-    assert got["noplace"]["why"] == "No place given"
-    assert got["skills"]["kind"] == "skills"
-    assert got["years"]["kind"] == "years" and "8+ years" in got["years"]["why"] and "you set 5" in got["years"]["why"]
-    assert not find_nominations(store, {"remote", "noplace", "skills", "years"}, rules, now)  # already tracked
-    store.close()
-
-
 def test_an_email_never_waits_on_a_network_name_lookup(monkeypatch):
     """make_msgid() without a domain asks the network for this computer's name, which hung every
     macOS test machine; the Message-ID now uses the sender's domain."""
@@ -1461,3 +1420,57 @@ def test_saved_postings_keep_a_week_of_detail_and_never_come_back_as_new(tmp_pat
     assert store.text_of("a:1") is None and store.text_of("a:4")
     assert store.prune(0, now=now) == (0, 0)  # 0 keeps everything
     store.close()
+
+
+def test_each_search_is_measured_from_companies_added_to_jobs_applied_for():
+    from jobwatcher.discovery import score_searches, search_funnel
+    now = dt.datetime(2026, 12, 9, 12, tzinfo=dt.timezone.utc)
+    state = {"search": {}}
+    hits = [{"outcome": "added", "company": "Nimbus"}, {"outcome": "added", "company": "Gone Co"},
+            {"outcome": "added", "company": "Unread Co"}, {"outcome": "watched"}]
+    score_searches(state, [{"query": "q", "queries": 3, "results": hits, "boards": 3}], [], now)
+    score = state["search"]["scores"]["q"]
+    assert score["queries"] == 3 and score["new"] == 3
+    rows = [{"company": "Nimbus", "enabled": "yes"}, {"company": "Unread Co", "enabled": "yes"},
+            {"company": "Gone Co", "enabled": "no"}]
+    companies = {"Nimbus": {"result": "OK"}, "Unread Co": {"result": "NO JOBS READ"}, "Gone Co": {"result": "OK"}}
+    jobs = {"1": {"key": "1", "company": "Nimbus", "open": True, "found": "2026-12-08", "status": "Applied"},
+            "2": {"key": "2", "company": "Nimbus", "open": True, "found": "2026-12-09"},
+            "3": {"key": "3", "company": "Nimbus", "open": False, "found": "2026-12-01"},
+            "4": {"key": "4", "company": "Elsewhere", "open": True}}
+    ranks = {"1": {"score": 8}, "2": {"score": 2}, "3": {"score": 5}}
+    got = search_funnel(score, jobs, ranks, {"2": (1, "x")}, companies, rows)
+    assert got == {"readable": 1, "matches": 3, "open_matches": 2, "good": 2, "opened": 1, "applied": 1,
+                   "last_match": "2026-12-09"}
+    assert search_funnel({"companies": []}, jobs, ranks, {}, companies, rows)["matches"] == 0
+
+
+def test_analytics_counts_matches_choices_runs_and_boards():
+    from jobwatcher import analytics
+    now = dt.datetime(2026, 12, 9, 18, tzinfo=dt.timezone.utc)
+    jobs = {"a": {"key": "a", "company": "Acme", "title": "Frontend Dev", "region": "Canada - BC", "level": "Mid",
+                  "open": True, "found": "2026-12-09T15:00:00+00:00", "status": "Applied"},
+            "a2": {"key": "a2", "company": "Acme", "title": "Frontend Dev", "region": "Canada - BC", "level": "Mid",
+                   "open": True, "found": "2026-12-09T15:00:00+00:00"},  # a repeat of a: counted once
+            "b": {"key": "b", "company": "Beta", "title": "Platform Eng", "region": "California", "level": "Senior/Lead",
+                  "open": True, "found": "2026-12-08T15:00:00+00:00"},
+            "c": {"key": "c", "company": "Gamma", "title": "Web Dev", "region": "Seattle", "open": False,
+                  "found": "2026-10-01T15:00:00+00:00", "status": "Interviewing"}}
+    ranks = {"a": {"score": 9}, "a2": {"score": 1}, "b": {"score": -2}, "c": {"score": 5}}
+    rows = [{"company": "Acme"}, {"company": "Beta", "region": "Found by search"}, {"company": "Gamma", "enabled": "no"}]
+    runs = [{"started": "2026-12-09T10:00:00+00:00", "status": "finished", "label": "Checked every company",
+             "summary": {"minutes": 21.5, "new_postings": 900, "new_matches": ["x", "y"], "boards_read": 100,
+                         "boards_paused": 7, "requests": 400}},
+            {"started": "2026-12-09T09:00:00+00:00", "status": "finished", "summary": {"offline": True}}]
+    got = analytics.build(jobs, ranks, [("b", "2026-12-09T16:00:00+00:00")], {"2026-12-09": 900}, runs,
+                          {"Acme": {"result": "OK"}, "Beta": {"result": "RETRY"}}, rows, now=now, days=14)
+    assert got["totals"] == {"open_matches": 2, "good": 1, "opened": 1, "applied": 2, "watched": 2}
+    assert got["matches_by_day"][-1]["value"] == 1 and got["matches_by_day"][-1]["good"] == 1
+    assert {b["label"]: b["value"] for b in got["quality"]} == {"Strong": 1, "Good": 0, "Fair": 0, "Weak": 1}
+    assert {b["label"]: (b["value"], b["good"]) for b in got["sources"]} == {
+        "Your list": (1, 1), "Web search": (1, 0), "Open company list": (0, 0)}
+    assert [(b["label"], b["value"]) for b in got["funnel"]] == [
+        ("Matches", 3), ("Opened", 1), ("Applied", 2), ("Interviewing", 1), ("Offer", 0)]
+    assert len(got["runs"]) == 1 and got["runs"][0]["new_matches"] == 2 and got["runs"][0]["paused"] == 7
+    assert {b["label"]: b["value"] for b in got["results"]} == {"Read": 1, "Paused, read next run": 1}
+    assert got["postings_by_day"][-1]["value"] == 900 and len(got["days"]) == 14

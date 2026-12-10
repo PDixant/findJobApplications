@@ -141,6 +141,9 @@ def test_full_run_and_reads(client):
     assert client.post("/api/opened", json={"key": jobs[0]["key"], "place": "matches"}).json() == {"ok": True}
     assert client.post("/api/opened", json={"place": "matches"}).status_code == 400
     assert client.get("/api/jobs").json()[0]["opened"] == 1
+    charts = client.get("/api/analytics").json()
+    assert charts["totals"]["open_matches"] == 1 and charts["funnel"][1] == {"label": "Opened", "value": 1}
+    assert len(charts["matches_by_day"]) == 30 and charts["runs"] and charts["results"]
     report = client.get("/api/opened").json()
     assert report["opens"] == 1 and report["still_new"][0]["company"] == "Maple Co"
     text = client.get("/api/description", params={"key": jobs[0]["key"]}).json()["text"]
@@ -750,34 +753,6 @@ def test_discovery_endpoint(client):
     assert len(got["days"]) == 30 and "limit" in got and "last_skip" in got
 
 
-def test_nominations_add_and_not_for_me(client):
-    import datetime as dt
-    from jobwatcher.store import PostingStore
-    from jobwatcher.tracked import db_path
-    cfg = jw.load_config()
-    now = dt.datetime.now(dt.timezone.utc)
-    store = PostingStore(db_path(cfg))
-    text = "You'll build with React, TypeScript and Node.js."
-    store.save_board("greenhouse:nominee", "Nominee Co", "greenhouse", [
-        {"key": "greenhouse:nominee:1", "title": "Frontend Engineer", "locations": ["Remote - US"],
-         "url": "https://x/1", "posted": now - dt.timedelta(hours=5), "text": text},
-        {"key": "greenhouse:nominee:2", "title": "Full Stack Developer", "locations": [],
-         "url": "https://x/2", "posted": now - dt.timedelta(hours=6), "text": text},
-    ], now, complete=False, first_time=False)
-    store.close()
-    got = {n["key"]: n for n in client.get("/api/nominations").json()}
-    assert {"greenhouse:nominee:1", "greenhouse:nominee:2"} <= set(got)
-    assert got["greenhouse:nominee:1"]["kind"] == "places"
-    job = client.post("/api/nominations/add", params={"key": "greenhouse:nominee:1"}).json()
-    assert job["status"] == "New" and job["nominated"].startswith("Listed as")
-    listed = {j["key"]: j for j in client.get("/api/jobs").json()}
-    assert listed["greenhouse:nominee:1"]["nominated"]
-    assert client.post("/api/nominations/add", params={"key": "greenhouse:nominee:1"}).status_code == 404
-    client.post("/api/nominations/skip", params={"key": "greenhouse:nominee:2"})
-    left = {n["key"] for n in client.get("/api/nominations").json()}
-    assert not left & {"greenhouse:nominee:1", "greenhouse:nominee:2"}
-
-
 def test_search_scores_and_bringing_a_search_back(client):
     state = jw.load_json(jw.STATE_PATH, {})
     query = 'site:jobs.lever.co "Frontend"'
@@ -789,6 +764,7 @@ def test_search_scores_and_bringing_a_search_back(client):
     d = client.get("/api/discovery").json()
     gone = next(s for s in d["searches"] if s["query"] == query)
     assert gone["retired"] == "No new companies in 6 runs" and gone["runs"] == 6 and gone["overlap"] == 30
+    assert {"readable", "good", "opened", "applied", "queries", "last_match"} <= set(gone)
     assert client.post("/api/search/bring-back", json={"query": query}).json() == {"ok": True}
     after = jw.load_json(jw.STATE_PATH, {})["search"]
     assert query not in after["retired"] and query not in after["scores"]

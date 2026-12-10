@@ -304,6 +304,7 @@ def score_searches(state, per_search, new_names, now):
         outcomes = Counter(h["outcome"] for h in p["results"])
         new = [h["company"] for h in p["results"] if h["outcome"] == "added" and h.get("company")]
         s["runs"] += 1
+        s["queries"] = s.get("queries", 0) + p["queries"]  # web searches it used, for what it cost
         s["results"] += len(p["results"])
         s["boards"] += p["boards"]
         s["new"] += len(new)
@@ -317,6 +318,26 @@ def search_matches(state, score):
     """Matches in your tracker from companies a search found."""
     names = {norm_name(c) for c in score.get("companies") or []}
     return sum(1 for j in state.get("jobs", {}).values() if norm_name(j.get("company", "")) in names) if names else 0
+
+
+def search_funnel(score, jobs, ranks, opened, companies, rows):
+    """How far a search's companies got: added, readable, matches, good matches, opened, applied."""
+    names = {norm_name(c) for c in score.get("companies") or []}
+    if not names:
+        return {"readable": 0, "matches": 0, "open_matches": 0, "good": 0, "opened": 0, "applied": 0, "last_match": None}
+    enabled = {norm_name(r["company"]) for r in rows if is_enabled(r)}
+    readable = sum(1 for c in score.get("companies") or []
+                   if norm_name(c) in enabled and (companies.get(c) or {}).get("result") in ("OK", "RETRY"))
+    mine = [j for j in jobs.values() if norm_name(j.get("company", "")) in names]
+    wanted = {"Applied", "Interviewing", "Offer", "Rejected"}
+    return {"readable": readable, "matches": len(mine), "open_matches": sum(1 for j in mine if j.get("open")),
+            "good": sum(1 for j in mine if ((ranks.get(j["key"]) or {}).get("score") or 0) >= GOOD_MATCH),
+            "opened": sum(1 for j in mine if j["key"] in opened),
+            "applied": sum(1 for j in mine if j.get("status") in wanted),
+            "last_match": max((j.get("found") or "" for j in mine), default=None) or None}
+
+
+GOOD_MATCH = 4.5  # a Good or Strong match on the Match score
 
 
 def weak_reason(cfg, state, score):
