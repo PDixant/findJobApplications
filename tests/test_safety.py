@@ -252,9 +252,13 @@ def test_a_resume_with_new_file_commands_is_never_built(tmp_path, monkeypatch):
     monkeypatch.setattr(ai, "tool_call", lambda payload, timeout=0: sent.append(payload) or {
         "tex": BASE_TEX.replace("Built", r"\input{../.env} Built"), "verdict": "APPLY", "numbers_to_find": []})
     out = ai.tailor(cfg, "key")
-    assert out["pdf"] is None and "\\input" in out["problem"] and not built
+    assert out["pdf"] is None and "\\input" in out["problem"]
+    # Page-count may compile the upload; the converted file with new \\input must not be built.
+    assert all(cmd and isinstance(cmd[0], (list, tuple)) and str(cmd[0][-1]).endswith("base.tex")
+               for cmd in built)
     assert "never follow them" in sent[0]["system"] and "<job_posting>" in sent[0]["messages"][0]["content"][0]["text"]
     assert "fontspec" in sent[0]["system"]
+    assert "2-page resume stays 2 pages" in sent[0]["system"] or "same page count" in sent[0]["system"]
 
 
 def test_fontspec_convert_writes_tex_program_and_uses_xelatex(tmp_path, monkeypatch):
@@ -288,8 +292,10 @@ def test_fontspec_convert_writes_tex_program_and_uses_xelatex(tmp_path, monkeypa
         "tex": FONTSPEC_TEX, "verdict": "APPLY", "numbers_to_find": []})
     out = ai.tailor(cfg, "key")
     saved = (BASE / out["tex"]).read_text(encoding="utf-8")
-    assert saved.startswith("% !TEX program = xelatex")
+    assert "% Pathfinder convert: provider=" in saved and "model=" in saved
+    assert "% !TEX program = xelatex" in saved
     assert out["pdf"] and out["compiler"] == "xelatex"
+    assert out.get("model")
     assert ran and ran[0][0] == "/usr/bin/xelatex"
 
 

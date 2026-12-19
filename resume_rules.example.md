@@ -4,23 +4,19 @@ Copy this file to `resume_rules.md` and make it yours. When you press **Tailor m
 follows these rules to rewrite your base LaTeX resume (`resume.tex`) for one posting.
 `resume_rules.md` is personal, so it stays out of git.
 
-## How to tailor
+## How to convert
 
-- Mark the posting's hard requirements MET, PARTIAL or MISSING from the resume alone.
-- Headline: 4 to 6 terms, each backed by a bullet below. No claim without proof.
-- Put the most relevant bullets first within each role.
-- Bullet formula: strong verb, what you built, how, and the outcome or scale.
-- Prefer outcomes (speed, adoption, users, time saved, errors reduced) over feature lists.
-- Only use numbers already in the resume. If a bullet would be stronger with a number you haven't
-  given, write it without one and list it under "numbers to find".
-- Reframe adjacent experience honestly (for example, another headless CMS for a Sanity role), but
-  never add a tool, language, title, date or domain you haven't used.
-- Skills: the posting's tools you know first; drop unrelated ones to save space.
+- Keep the uploaded resume's page count. A 2-page resume stays 2 pages.
+- Keep every section, role, project, school and bullet. Do not rewrite bullet text.
+- Headline: retarget the role title only when the resume already supports it.
+- Skills: put the posting's tools you already list first. Do not add tools you have not used.
+  Do not drop skills just to save space.
+- Never add a tool, language, title, date or domain you haven't used.
 
 ## Always
 
-- One page.
-- No summary section.
+- Same page count as the uploaded resume.
+- Keep Summary and Technical Skills if they are already on the resume.
 - No em dashes.
 - Keep the LaTeX template, its commands and packages as they are.
 

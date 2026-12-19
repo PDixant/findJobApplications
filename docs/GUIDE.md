@@ -177,7 +177,7 @@ If that file was itself being replaced, run the backup copy instead: `python .jo
 **Cloud path:** save Anthropic, Gemini, or OpenAI under **Settings → Keys** and **Set active**. Each cloud use sends one posting plus your resume and `about_me.md` to that provider, and never more than your monthly limit (300 by default).
 
 - **Fit scores.** The active AI marks each requirement **Have it**, **Partly** or **Missing**, and gives a verdict: **Apply**, **Stretch** (one gap you can bridge) or **Skip**. New matches are scored after each run.
-- **Tailored resumes.** Upload your LaTeX resume (`.tex`) under **Settings → Which jobs** (and your own rules as `resume_rules.md`, starting from `resume_rules.example.md`). **Convert** / **Tailor my resume** rewrites it for one posting without inventing anything. Numbers that would help come back as a "numbers to find" list. With [MiKTeX](https://miktex.org) or [Tectonic](https://tectonic-typesetting.github.io) installed you get a PDF too, and Outreach attaches it.
+- **Tailored resumes.** Upload your LaTeX resume (`.tex`) under **Settings → Which jobs** (and your own rules as `resume_rules.md`, starting from `resume_rules.example.md`). **Convert** keeps the uploaded page count and bullet wording, and only retargets headline and skill keywords for that posting. A 2-page upload stays 2 pages. The saved `.tex` starts with a `% Pathfinder convert:` comment naming the provider and model. With [MiKTeX](https://miktex.org) or [Tectonic](https://tectonic-typesetting.github.io) installed you get a PDF too, and Outreach attaches it.
 
 ## The fine print
 

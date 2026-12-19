@@ -5,6 +5,16 @@ What changed in Pathfinder, newest first, in plain words. The full detail is in 
 
 Versions 1.1.0 to 1.7.0 were numbered afterwards: until 1.8.0, every version called itself 1.0.0.
 
+## 1.9.17 (2026-12-19): Convert keeps page count
+
+**Changed**
+
+- **Convert** no longer asks the model to squeeze a resume onto one page or rewrite bullets. It keeps the uploaded page count, sections and bullet wording, and only retargets headline and skill keywords already on the resume.
+- Saved converted `.tex` files start with `% Pathfinder convert: provider=… model=…` so you can see which model wrote them. The job panel shows the same.
+- Ollama Convert uses the native `/api/chat` API with a 32k context so a 2-page `.tex` is not truncated. The OpenAI-compatible `/v1` path ignored that setting and stayed at 4k.
+- If Convert drops or rewrites bullets, Pathfinder asks the model once more to copy the upload and only retarget headline and skills.
+- Convert asks the model for exact find/replace keyword edits instead of a full-file rewrite, so a 2-page upload stays 2 pages. If the model still rewrites the resume, Pathfinder keeps the upload.
+
 ## 1.9.16 (2026-12-18): Best match, Settings Copy, Ollama LaTeX
 
 **Fixed**

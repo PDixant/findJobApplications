@@ -134,15 +134,16 @@ def test_ollama_tool_call_uses_local_base(cfg, monkeypatch):
         captured["body"] = json
         args = {"tex": "\\begin{document}Local\\end{document}", "verdict": "APPLY", "numbers_to_find": []}
         return _Resp(200, {
-            "choices": [{"message": {"tool_calls": [{"function": {
-                "name": "save_resume", "arguments": __import__("json").dumps(args),
-            }}]}}],
+            "message": {"tool_calls": [{"function": {
+                "name": "save_resume", "arguments": args,
+            }}]},
         })
 
     monkeypatch.setattr(ai.requests, "post", post)
     out = ai.request_tool(cfg, _payload())
-    assert captured["url"] == "http://127.0.0.1:11434/v1/chat/completions"
+    assert captured["url"] == "http://127.0.0.1:11434/api/chat"
     assert captured["body"]["model"] == "qwen2.5"
+    assert captured["body"]["options"]["num_ctx"] >= 16384
     assert out["verdict"] == "APPLY" and "Local" in out["tex"]
 
 
@@ -185,9 +186,9 @@ def test_ollama_recovers_unescaped_latex_tool_arguments(cfg, monkeypatch):
 
     def post(url, json=None, timeout=0, headers=None):  # noqa: A002
         return _Resp(200, {
-            "choices": [{"message": {"tool_calls": [{"function": {
+            "message": {"tool_calls": [{"function": {
                 "name": "save_resume", "arguments": raw,
-            }}]}}],
+            }}]},
         })
 
     monkeypatch.setattr(ai.requests, "post", post)
@@ -204,10 +205,10 @@ def test_ollama_reads_latex_from_message_when_tool_args_empty(cfg, monkeypatch):
 
     def post(url, json=None, timeout=0, headers=None):  # noqa: A002
         return _Resp(200, {
-            "choices": [{"message": {
+            "message": {
                 "content": "```latex\n\\documentclass{article}\\begin{document}From text\\end{document}\n```",
                 "tool_calls": [{"function": {"name": "save_resume", "arguments": "{}"}}],
-            }}],
+            },
         })
 
     monkeypatch.setattr(ai.requests, "post", post)
@@ -219,3 +220,68 @@ def test_ollama_reads_latex_from_message_when_tool_args_empty(cfg, monkeypatch):
 def test_repair_resume_tex_restores_json_backspace_begin():
     broken = "\x08egin{document}Hi\\end{document}"
     assert "\\begin{document}" in ai.repair_resume_tex(broken)
+
+
+def test_convert_rules_keep_page_count_and_bullets():
+    rules = ai.DEFAULT_RESUME_RULES + "\n" + ai.CONVERT_LAYOUT_RULES
+    assert "2-page resume stays 2 pages" in rules
+    assert "Do not rewrite" in rules or "Do not rewrite bullet text" in rules
+    assert "One page." not in ai.DEFAULT_RESUME_RULES
+
+
+def test_stamp_and_read_convert_meta():
+    tex = "\\documentclass{article}\n\\begin{document}Hi\\end{document}\n"
+    stamped = ai.stamp_convert_meta(tex, provider="ollama", model="qwen2.5:7b", pages=2)
+    assert stamped.startswith("% Pathfinder convert: provider=ollama model=qwen2.5:7b pages=2")
+    meta = ai.read_convert_meta(stamped)
+    assert meta["provider"] == "ollama" and meta["model"] == "qwen2.5:7b" and meta["pages"] == "2"
+    again = ai.stamp_convert_meta(stamped, provider="ollama", model="qwen2.5:14b", pages=2)
+    assert again.count("% Pathfinder convert:") == 1
+    assert "qwen2.5:14b" in again
+
+
+def test_apply_convert_replacements_retargets_headline_only():
+    base = "HEADLINE FULL-STACK SOFTWARE ENGINEER\nSoftware\n\\item Built React apps.\n"
+    tex, applied, skipped = ai.apply_convert_replacements(base, [
+        {"find": "full-stack software engineer", "replace": "SOFTWARE ENGINEER"},
+        {"find": "\\item Built React apps.", "replace": "\\item Built IAM."},
+        {"find": "FULL-STACK SOFTWARE ENGINEER", "replace": "IDENTITY ACCESS ENGINEER"},
+    ])
+    assert tex.startswith("HEADLINE SOFTWARE ENGINEER") and "Built React apps." in tex
+    assert "IDENTITY" not in tex and "ACCESS ENGINEER" not in tex
+    assert applied == ["full-stack software engineer"]
+    assert skipped
+
+
+def test_layout_drift_flags_dropped_sections_and_bullets():
+    base = "\\section{Summary}\n\\section{Experience}\n\\item one\n\\item two\n"
+    short = "\\section{Experience}\n\\item one\n"
+    issues = ai.layout_drift(base, short)
+    assert any("Summary" in i for i in issues)
+    assert any("bullets" in i for i in issues)
+    assert ai.layout_drift(base, base) == []
+    rewritten = "\\section{Summary}\n\\section{Experience}\n\\item changed one\n\\item two\n"
+    assert any("rewrote" in i for i in ai.layout_drift(base, rewritten))
+
+
+def test_ollama_convert_asks_for_large_context(cfg, monkeypatch):
+    cfg["ai"]["active_ai"] = "ollama"
+    cfg["ai"]["model"] = "qwen2.5"
+    ai.give_consent(cfg)
+    captured = {}
+
+    def post(url, json=None, timeout=0, headers=None):  # noqa: A002
+        captured["url"] = url
+        captured["body"] = json
+        args = {"tex": "\\begin{document}Local\\end{document}", "verdict": "APPLY", "numbers_to_find": []}
+        return _Resp(200, {
+            "message": {"tool_calls": [{"function": {
+                "name": "save_resume", "arguments": args,
+            }}]},
+        })
+
+    monkeypatch.setattr(ai.requests, "post", post)
+    ai.request_tool(cfg, _payload())
+    assert captured["url"].endswith("/api/chat")
+    assert captured["body"]["options"]["num_ctx"] >= 16384
+    assert captured["body"]["options"]["num_predict"] >= 1000

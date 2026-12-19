@@ -905,8 +905,10 @@ function ResumePanel({ job }: { job: Job }) {
       <h3 id="resume-title">Tailored resume</h3>
       {t ? (
         <>
-          <p className="t-body-s secondary">Made {new Date(t.at).toLocaleDateString()}. {t.notes}</p>
-          <p className="hint saved-path">Saved as <code>{t.tex}</code>{t.pdf ? <> and <code>{t.pdf}</code></> : null}</p>
+          <p className="t-body-s secondary">Made {new Date(t.at).toLocaleDateString()}
+            {t.provider || t.model ? <> with {[t.provider, t.model].filter(Boolean).join(" · ")}</> : null}. {t.notes}</p>
+          <p className="hint saved-path">Saved as <code>{t.tex}</code>{t.pdf ? <> and <code>{t.pdf}</code></> : null}
+            {t.pages ? <> · {t.pages} page{t.pages === 1 ? "" : "s"}</> : null}</p>
           <div className="file-actions">
             {t.pdf && <button className="button small" onClick={() => open(t.pdf!)}>Open the PDF</button>}
             <button className="button small" onClick={() => open(t.tex)}>Open the .tex</button>
@@ -924,8 +926,8 @@ function ResumePanel({ job }: { job: Job }) {
       ) : (
         <p className="hint">
           {ai.data && !ai.data.resume_tex_found
-            ? "Upload your LaTeX resume (.tex) in Settings, under Which jobs, and the active AI rewrites it for this posting."
-            : "The active AI rewrites your base LaTeX resume for this posting, using only facts already in it, and saves a .tex (and a PDF when LaTeX is installed)."}
+            ? "Upload your LaTeX resume (.tex) in Settings, under Which jobs, and the active AI retargets headline and skills for this posting."
+            : "The active AI keeps your uploaded page count and bullet wording, retargets headline and skills for this posting, and saves a .tex (and a PDF when LaTeX is installed)."}
         </p>
       )}
       <div className="file-actions convert-actions">
